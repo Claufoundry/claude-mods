@@ -1,0 +1,4 @@
+{
+  "description": "/subdiff: uncommitted changes of several git repositories in one split diff pane",
+  "modules": ["./register.ts"]
+}

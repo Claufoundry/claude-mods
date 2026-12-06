@@ -1,0 +1,17 @@
+{
+  "name": "my-mods",
+  "description": "Claude Code mods with Czech labels: session-memo and subdiff",
+  "owner": {
+    "name": "MartkCz"
+  },
+  "plugins": [
+    {
+      "name": "session-memo",
+      "source": "./session-memo"
+    },
+    {
+      "name": "subdiff",
+      "source": "./subdiff"
+    }
+  ]
+}
