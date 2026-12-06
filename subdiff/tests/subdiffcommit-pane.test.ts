@@ -87,7 +87,7 @@ function engine(on: On, history: FakeCommit[], subfolders: string[] = ['backend'
     if (e.init?.cwd !== 'backend') return out('', 128)
 
     if (git.includes(' log ')) {
-      const records = history.map(commit => [commit.hash, commit.hash.slice(0, 7), commit.parents.join(' '), commit.subject, 'Ada', '05. 12. 2026 18:37'].join('\u001f'))
+      const records = history.map(commit => [commit.hash, commit.hash.slice(0, 7), commit.parents.join(' '), commit.subject, 'Ada', '2026-12-05 18:37'].join('\u001f'))
       return out(records.join('\0'))
     }
     if (git.includes('check-attr')) {
@@ -119,25 +119,25 @@ async function changeAnchors(ui: { findAll: (query: { type: 'Box' }) => Promise<
 test('without a folder the command says how to name one and which repositories it found', async ($, on) => {
   engine(on, HISTORY)
   const answer = await $.command.run(run(''))
-  expect(answer.text).toBe('Zadej složku repa: /subdiffcommit backend. Repa ve složce sezení: backend.')
+  expect(answer.text).toBe('Name a repository folder: /subdiffcommit backend. Repositories in the session folder: backend.')
 })
 
 test('more than one folder is refused', async ($, on) => {
   engine(on, HISTORY)
   const answer = await $.command.run(run('backend frontend'))
-  expect(answer.text).toContain('jen jednu složku')
+  expect(answer.text).toContain('one folder only')
 })
 
 test('a folder git does not work in is refused', async ($, on) => {
   engine(on, HISTORY)
   const answer = await $.command.run(run('docs'))
-  expect(answer.text).toBe('docs: Není git repozitář.')
+  expect(answer.text).toBe('docs: Not a git repository.')
 })
 
 test('the list shows the ten newest commits of the folder, each on a digit, the first focused', async ($, on) => {
   const calls = engine(on, longHistory(10))
   const answer = await $.command.run(run('backend/'))
-  expect(answer.text).toBe('Subdiffcommit: backend (master), 10 commitů.')
+  expect(answer.text).toBe('Subdiffcommit: backend (master), 10 commits.')
   // A split diff wants the width: the pane asks for the whole window.
   expect(calls.placements).toEqual(['full'])
 
@@ -157,7 +157,7 @@ test('the list shows the ten newest commits of the folder, each on a digit, the 
   expect(tenth?.props.hotkey).toBe('0')
   expect(tenth?.props.autoFocus).toBeUndefined()
   // Under it, dim: hash, author and date.
-  expect(await ui.find({ type: 'Text', text: '   h000000 · Ada · 05. 12. 2026 18:37' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '   h000000 · Ada · 2026-12-05 18:37' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -165,8 +165,8 @@ test('a merge says so under its subject', async ($, on) => {
   engine(on, HISTORY)
   await $.command.run(run('backend'))
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: '   merge00 · Ada · 05. 12. 2026 18:37 · merge' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '   c3c3c3c · Ada · 05. 12. 2026 18:37' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '   merge00 · Ada · 2026-12-05 18:37 · merge' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '   c3c3c3c · Ada · 2026-12-05 18:37' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -195,12 +195,12 @@ test('a first commit is compared with the empty tree, a merge with its first par
 
   await ui.press({ key: 'commit:c1c1c1c1c' })
   expect(calls.some(call => call.endsWith(`${EMPTY_TREE} c1c1c1c1c -- init.ts`))).toBe(true)
-  expect(await ui.find({ type: 'Text', text: /první commit, proti prázdnému stromu/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /first commit, against the empty tree/ })).toBeDefined()
 
   await ui.press({ key: 'keys:back' })
   await ui.press({ key: 'commit:merge0000' })
   expect(calls.some(call => call.endsWith('c3c3c3c3c merge0000 -- merged.ts'))).toBe(true)
-  expect(await ui.find({ type: 'Text', text: /merge, proti prvnímu rodiči/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /merge, against its first parent/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -212,7 +212,7 @@ test('the back key returns to the list', async ($, on) => {
   await ui.press({ key: 'commit:c2c2c2c2c' })
   expect(await ui.find({ type: 'Button', key: 'commit:c3c3c3c3c' })).toBeUndefined()
   const back = await ui.find({ type: 'Button', key: 'keys:back' })
-  expect(back?.text).toBe('zpět na commity')
+  expect(back?.text).toBe('back to commits')
   expect(back?.props.hotkey).toBe('b')
 
   await ui.press({ key: 'keys:back' })
@@ -242,7 +242,7 @@ test('the commit keys step to the newer and the older commit, and stop at the en
   expect(await ui.find({ type: 'Text', text: 'merge00 Merge branch feature' })).toBeDefined()
   await ui.press({ key: 'keys:newer-commit' })
   expect(await ui.find({ type: 'Text', text: 'merge00 Merge branch feature' })).toBeDefined()
-  expect(calls.toasts).toEqual(['Novější commit ve větvi není.'])
+  expect(calls.toasts).toEqual(['No newer commit on the branch.'])
 
   // The back key returns to the list at the commit shown last.
   await ui.press({ key: 'keys:back' })
@@ -258,7 +258,7 @@ test('the older-commit key past the last commit of the list says so', async ($, 
   await ui.press({ key: 'commit:c1c1c1c1c' })
   await ui.press({ key: 'keys:older-commit' })
   expect(await ui.find({ type: 'Text', text: 'c1c1c1c First commit' })).toBeDefined()
-  expect(calls.toasts).toEqual(['Starší commit v seznamu není (má 4 commity).'])
+  expect(calls.toasts).toEqual(['No older commit in the list (it has 4 commits).'])
   await ui.unmount()
 })
 

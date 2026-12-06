@@ -1,6 +1,6 @@
 import type { ElementTable } from 'claude-code'
 
-import type { Hunk } from '../types'
+import type { DiffSide, Hunk } from '../types'
 import { changeStarts, drawable, splitRows } from './split-rows.js'
 import type { Cell, SplitDiff, SplitRow } from './split-rows.js'
 
@@ -33,6 +33,13 @@ const RULE_LENGTH = 16
 const SEPARATOR_WIDTH = 1
 
 /**
+ * Columns before each row of a diff whose changes the keys walk: a bar beside
+ * the rows of the change the keys went to, blank beside the others, so the
+ * rows do not move when it moves.
+ */
+const MARK_WIDTH = 2
+
+/**
  * Characters of text that count as fitting a column when the width is not
  * known: none. The tinted pair is clipped to one row and cuts what does not
  * fit with an ellipsis, so without a width every changed pair wraps.
@@ -55,11 +62,12 @@ const gutterWidth = (numberWidth: number) => numberWidth + 3
  * The two columns are 50% each of the row next to a one-column separator, so
  * the room of each is half of what the separator leaves, rounded down; the
  * engine's own rounding of the shrink can differ by a column, which the
- * gutter's margin covers. Without a width no line is trusted to fit.
+ * gutter's margin covers. One side drawn alone has the whole width. Without a
+ * width no line is trusted to fit.
  */
-export function textRoom(width: number | undefined, numberWidth: number): number {
+export function textRoom(width: number | undefined, numberWidth: number, side: DiffSide = 'both'): number {
   if (width === undefined) return UNKNOWN_ROOM
-  const column = Math.floor((width - SEPARATOR_WIDTH) / 2)
+  const column = side === 'both' ? Math.floor((width - SEPARATOR_WIDTH) / 2) : width
   return Math.max(0, column - gutterWidth(numberWidth))
 }
 
@@ -138,6 +146,13 @@ export type DiffOptions = {
    * scrolling to it; absent, the rows are not wrapped.
    */
   anchorKey?: (change: number) => string
+  /** Which columns are drawn; absent, both. */
+  side?: DiffSide
+  /**
+   * The 0-based change the keys went to, its rows marked by a bar; -1 or
+   * absent, none. The bar's column is kept whenever `anchorKey` is given.
+   */
+  currentChange?: number
 }
 
 /**
@@ -145,7 +160,7 @@ export type DiffOptions = {
  * right, with line numbers, under a "Added 3 lines, removed 1 line" summary
  * where the layout has one. Every place that draws a diff goes through here.
  */
-export function drawDiff(kit: Kit, diff: SplitDiff, { path, maxRows, layout, columns, anchorKey }: DiffOptions) {
+export function drawDiff(kit: Kit, diff: SplitDiff, { path, maxRows, layout, columns, anchorKey, side = 'both', currentChange = -1 }: DiffOptions) {
   const { Box, Text } = kit
   const { lead, indent } = LAYOUTS[layout]
   // The rows start after the indent, and there is no frame to take columns of its own.
@@ -163,7 +178,7 @@ export function drawDiff(kit: Kit, diff: SplitDiff, { path, maxRows, layout, col
       Box({
         flexDirection: 'column',
         marginLeft: indent,
-        children: drawRows(kit, diff, path, maxRows, width, anchorKey),
+        children: drawRows(kit, diff, path, maxRows, width, anchorKey, side, currentChange),
       }),
     ],
   })
@@ -202,14 +217,26 @@ export function fitHunks(hunks: readonly Hunk[], maxRows: number, maxChars: numb
 /**
  * Draws a fit: the split diff in the pane's layout, or git's own diff, in the
  * engine's drawing, with "… N more rows" after what was cut. `columns` is the
- * width the fit has, when the caller knows it (see `DiffOptions`).
+ * width the fit has, when the caller knows it (see `DiffOptions`); `side` the
+ * columns of a split diff drawn, `currentChange` the change marked. Git's own
+ * diff has one column and no changes the keys walk: it ignores both.
  */
-export function drawFit(kit: Kit, fit: Fit, path: string | undefined, columns?: number, anchorKey?: (change: number) => string) {
+export function drawFit(
+  kit: Kit,
+  fit: Fit,
+  path: string | undefined,
+  columns?: number,
+  anchorKey?: (change: number) => string,
+  side: DiffSide = 'both',
+  currentChange = -1,
+) {
   if (fit.kind === 'split') {
     return drawDiff(kit, fit.diff, {
       path,
       maxRows: fit.count,
       layout: 'pane',
+      side,
+      currentChange,
       ...(columns === undefined ? {} : { columns }),
       ...(anchorKey === undefined ? {} : { anchorKey }),
     })
@@ -223,10 +250,12 @@ export function drawFit(kit: Kit, fit: Fit, path: string | undefined, columns?: 
       fit.count === 0
         ? null
         : Code({ source: fit.lines.join('\n'), format: 'diff', wrap: 'wrap', ...(path === undefined ? {} : { path }) }),
-      hidden > 0 ? Text({ dimColor: true, children: ['… dalších ' + hidden + ' řádků'] }) : null,
+      hidden > 0 ? Text({ dimColor: true, children: ['… ' + hidden + ' more lines'] }) : null,
     ],
   })
 }
+
+type Drawn = ReturnType<Kit['Box']>
 
 /**
  * The rows of a split diff, ready to sit in a column, with "… N more rows"
@@ -239,20 +268,113 @@ function drawRows(
   maxRows: number,
   width: number | undefined,
   anchorKey?: (change: number) => string,
+  side: DiffSide = 'both',
+  currentChange = -1,
 ) {
   const shown = diff.rows.slice(0, maxRows)
   const hidden = diff.rows.length - shown.length
-  const room = textRoom(width, diff.numberWidth)
+  const isWalked = anchorKey !== undefined
+  const room = textRoom(width === undefined || !isWalked ? width : width - MARK_WIDTH, diff.numberWidth, side)
   // The first row of each drawn change sits in a keyed Box, so the pane can scroll to it.
-  const starts = anchorKey === undefined ? [] : changeStarts(shown)
+  const starts = isWalked ? changeStarts(shown) : []
+  // The change each row belongs to: a change is a run of changed rows from its start.
+  let change = -1
+  const changeOfRow = shown.map((row, index) => {
+    if (starts.includes(index)) change = starts.indexOf(index)
+    return row.kind === 'row' && row.changed ? change : -1
+  })
+  const anchored = (index: number, drawn: Drawn) => {
+    const marked = isWalked ? withMark(kit, drawn, currentChange !== -1 && changeOfRow[index] === currentChange) : drawn
+    const start = starts.indexOf(index)
+    return start === -1 || anchorKey === undefined ? marked : kit.Box({ key: anchorKey(start), flexDirection: 'column', children: [marked] })
+  }
   return [
-    ...shown.map((row, index) => {
-      const drawn = drawRow(kit, row, path, room)
-      const change = starts.indexOf(index)
-      return change === -1 || anchorKey === undefined ? drawn : kit.Box({ key: anchorKey(change), flexDirection: 'column', children: [drawn] })
-    }),
-    hidden > 0 ? kit.Text({ dimColor: true, children: ['… dalších ' + hidden + ' řádků'] }) : null,
+    ...(side === 'both' ? shown.map((row, index) => anchored(index, drawRow(kit, row, path, room))) : drawSide(kit, shown, side, path, room, anchored)),
+    hidden > 0 ? kit.Text({ dimColor: true, children: ['… ' + hidden + ' more lines'] }) : null,
   ]
+}
+
+/**
+ * A row after the mark's column: a bar in the accent color beside a row of the
+ * change the keys went to, as tall as the row however it wraps; blank beside
+ * any other.
+ */
+function withMark({ Box, Text }: Kit, drawn: Drawn, isCurrent: boolean) {
+  const bar = Box({ position: 'absolute', top: 0, bottom: 0, width: 1, children: [Text({ color: 'suggestion', children: ['▌'.repeat(RULE_LENGTH)] })] })
+  return Box({
+    flexDirection: 'row',
+    children: [
+      Box({ width: MARK_WIDTH, flexShrink: 0, overflow: 'hidden', children: isCurrent ? [bar] : [] }),
+      Box({ flexGrow: 1, flexShrink: 1, flexDirection: 'column', children: [drawn] }),
+    ],
+  })
+}
+
+/**
+ * The rows of one side over the whole width. The rows the other side alone
+ * has (lines added, seen from the left; removed, from the right) are one dim
+ * row a run, which keeps the anchor of a change that starts there.
+ */
+function drawSide(
+  kit: Kit,
+  rows: readonly SplitRow[],
+  side: 'left' | 'right',
+  path: string | undefined,
+  room: number,
+  anchored: (index: number, drawn: Drawn) => Drawn,
+) {
+  const drawn: Drawn[] = []
+  let elsewhere: number[] = []
+  // A change is a run of changed rows, so within such a run only its first row can start one.
+  const flush = () => {
+    const [first] = elsewhere
+    if (first !== undefined) drawn.push(anchored(first, otherSideRow(kit, elsewhere.length, side)))
+    elsewhere = []
+  }
+  rows.forEach((row, index) => {
+    if (row.kind === 'row' && (side === 'left' ? row.left : row.right) === null) {
+      elsewhere.push(index)
+      return
+    }
+    flush()
+    drawn.push(anchored(index, drawSideRow(kit, row, side, path, room)))
+  })
+  flush()
+  return drawn
+}
+
+/** Lines only the other side has, in its color: `+ 3 added lines` under the old side, `- 3 removed lines` under the new. */
+function otherSideRow({ Box, Text }: Kit, count: number, side: 'left' | 'right') {
+  const lines = count === 1 ? 'line' : 'lines'
+  const text = side === 'left' ? `+ ${count} added ${lines}` : `- ${count} removed ${lines}`
+  return Box({ children: [Text({ color: side === 'left' ? 'success' : 'error', dimColor: true, children: [text] })] })
+}
+
+/** One side of a row over the whole width; the row has a line on that side. */
+function drawSideRow(kit: Kit, row: SplitRow, side: 'left' | 'right', path: string | undefined, room: number) {
+  const { Box, Text } = kit
+  if (row.kind === 'gap') {
+    return Box({ paddingY: 1, children: [Text({ dimColor: true, children: ['⋯ ' + row.hidden + ' unchanged lines'] })] })
+  }
+  const cell = side === 'left' ? row.left : row.right
+  // A changed pair keeps the word tint while its line fits a row, as in both columns.
+  if (
+    row.changed &&
+    row.left !== null &&
+    row.right !== null &&
+    cell !== null &&
+    String(row.left.no).length === String(row.right.no).length &&
+    fits(cell, room)
+  ) {
+    const hunk = pairHunk(kit, row.left, row.right, path)
+    return Box({
+      width: '100%',
+      height: 1,
+      overflow: 'hidden',
+      children: [side === 'left' ? hunk : Box({ position: 'absolute', top: -1, left: 0, right: 0, children: [hunk] })],
+    })
+  }
+  return drawCell(kit, cell, row.changed ? (side === 'left' ? 'removed' : 'added') : 'same', path, '100%')
 }
 
 /** `room` is the characters of text that fit one row of a column (see `textRoom`). */
@@ -260,7 +382,7 @@ function drawRow(kit: Kit, row: SplitRow, path: string | undefined, room: number
   const { Box, Text } = kit
   if (row.kind === 'gap') {
     // The label sits in both columns, so a wide screen doesn't leave the right one blank.
-    const label = () => Text({ dimColor: true, children: ['⋯ ' + row.hidden + ' nezměněných řádků'] })
+    const label = () => Text({ dimColor: true, children: ['⋯ ' + row.hidden + ' unchanged lines'] })
     // A blank line above and below sets the label apart; an empty 1-wide Box takes the separator's place so the columns line up.
     const column = { width: '50%', flexShrink: 1, paddingY: 1 } as const
     return Box({
@@ -297,8 +419,9 @@ function drawCell(
   cell: Cell | null,
   kind: 'removed' | 'added' | 'same',
   path: string | undefined,
+  width: '50%' | '100%' = '50%',
 ) {
-  const column = { width: '50%', flexShrink: 1, flexDirection: 'row' } as const
+  const column = { width, flexShrink: 1, flexDirection: 'row' } as const
 
   // Nothing on this side of the row: keep the column, draw nothing in it.
   if (cell === null) return Box({ ...column, children: [Text({ children: [' '] })] })
@@ -335,14 +458,8 @@ const fits = (cell: Cell, room: number) => displayWidth(cell.text) <= room
  * the word tint.
  */
 function drawPair(kit: Kit, left: Cell, right: Cell, path: string | undefined) {
-  const { Box, Code } = kit
-  const hunk = () =>
-    Code({
-      source: `@@ -${left.no},1 +${right.no},1 @@\n-${left.text}\n+${right.text}`,
-      format: 'diff',
-      wrap: 'truncate-end',
-      ...(path === undefined ? {} : { path }),
-    })
+  const { Box } = kit
+  const hunk = () => pairHunk(kit, left, right, path)
   const column = { width: '50%', flexShrink: 1, height: 1, overflow: 'hidden' } as const
   return Box({
     flexDirection: 'row',
@@ -354,6 +471,16 @@ function drawPair(kit: Kit, left: Cell, right: Cell, path: string | undefined) {
         children: [Box({ position: 'absolute', top: -1, left: 0, right: 0, children: [hunk()] })],
       }),
     ],
+  })
+}
+
+/** The removed line and its replacement as one hunk: the engine tints the words that changed. Each line one row. */
+function pairHunk({ Code }: Kit, left: Cell, right: Cell, path: string | undefined) {
+  return Code({
+    source: `@@ -${left.no},1 +${right.no},1 @@\n-${left.text}\n+${right.text}`,
+    format: 'diff',
+    wrap: 'truncate-end',
+    ...(path === undefined ? {} : { path }),
   })
 }
 

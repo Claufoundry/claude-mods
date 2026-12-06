@@ -7,12 +7,12 @@ import type { Engine } from './changes.js'
 import { TEXT_BUDGET, drawFit, fitHunks } from './draw.js'
 import type { Fit, Kit as DrawKit } from './draw.js'
 import { changeStarts } from './split-rows.js'
-import type { FileDiff, OpenFile, RepositoryChanges, Snapshot } from '../types'
+import type { ChangeStatus, DiffSide, FileDiff, OpenFile, RepositoryChanges, Snapshot } from '../types'
 
 /**
- * Rows the one open file draws before "… dalších N řádků"; the pane scrolls. A
- * row is about ten nodes of the tree and the engine refuses a tree of more than
- * 20000, which leaves the pane blank.
+ * Rows the one open file draws before "… N more lines"; the pane scrolls. A
+ * row is about thirteen nodes of the tree (ten, and the mark's three) and the
+ * engine refuses a tree of more than 20000, which leaves the pane blank.
  */
 const MAX_OPEN_ROWS = 1200
 
@@ -36,6 +36,9 @@ export const KEYS = {
   back: 'b',
   /** Lists the secondary files and has the keys walk them, or hides them again. */
   secondary: 'v',
+  /** The split diff one step towards its left (old) or right (new) side alone: left only, both, right only. */
+  leftSide: 'h',
+  rightSide: 'l',
   /** /subdiffcommit: the commit above and below the shown one in the list. */
   newerCommit: ',',
   olderCommit: '.',
@@ -45,16 +48,25 @@ export const KEYS = {
 const SCROLL_ATTEMPTS = 5
 const SCROLL_RETRY_MS = 40
 
-/** Characters a file's row takes besides its path: the folding mark, the counts and the label. */
-const FILE_ROW_CHARS = 30
+/** Characters a file's row takes besides its path: the folding mark, the status letter, the counts and the label. */
+const FILE_ROW_CHARS = 32
 
-/** Czech plural forms: one, two to four, five and more. */
-export type PluralForms = readonly [string, string, string]
-export const FILES: PluralForms = ['soubor', 'soubory', 'souborů']
-export const CHANGED_FILES: PluralForms = ['změněný soubor', 'změněné soubory', 'změněných souborů']
-const OTHER_FILES: PluralForms = ['další soubor', 'další soubory', 'dalších souborů']
-const SECONDARY_FILES: PluralForms = ['vedlejší soubor', 'vedlejší soubory', 'vedlejších souborů']
-const GENERATED_FILES: PluralForms = ['generovaný', 'generované', 'generovaných']
+/** A noun's singular and plural form. */
+export type PluralForms = readonly [string, string]
+export const FILES: PluralForms = ['file', 'files']
+export const CHANGED_FILES: PluralForms = ['changed file', 'changed files']
+const MORE_FILES: PluralForms = ['more file', 'more files']
+const SECONDARY_FILES: PluralForms = ['secondary file', 'secondary files']
+const GENERATED_FILES: PluralForms = ['generated', 'generated']
+const CHANGES: PluralForms = ['change', 'changes']
+
+/** The letter before a file's path, as git's short status has it, and its color: N for a new file, tracked or not. */
+const STATUS_MARKS: Record<ChangeStatus, { letter: string; color: 'warning' | 'success' | 'error' }> = {
+  modified: { letter: 'M', color: 'warning' },
+  added: { letter: 'N', color: 'success' },
+  untracked: { letter: 'N', color: 'success' },
+  deleted: { letter: 'D', color: 'error' },
+}
 
 export type Kit = DrawKit & Pick<ElementTable<'terminal'>, 'Button'>
 
@@ -73,6 +85,11 @@ const commitSnapshot = atom({ plugin: 'subdiff', key: 'commitSnapshot' } as cons
 const commitOpenFile = atom({ plugin: 'subdiff', key: 'commitOpen' } as const, { path: null, change: -1 }, { shape: 'open-1' })
 /** Whether both panes list the secondary files and the keys walk them: hidden until the person asks. */
 const showSecondary = atom({ plugin: 'subdiff', key: 'showSecondary' } as const, false, { shape: 'show-secondary-1' })
+/** Which columns of the split diff both panes draw. */
+const diffSide = atom({ plugin: 'subdiff', key: 'diffSide' } as const, 'both' as DiffSide, { shape: 'diff-side-1' })
+
+/** The sides in the order the keys step through them, left to right. */
+const SIDES: readonly DiffSide[] = ['left', 'both', 'right']
 
 /** How many changes each pane drew of each file it opened: the keys stop at those. A reload of the code starts them over. */
 const drawnChanges: Record<PaneId, Map<string, number>> = { subdiff: new Map(), subdiffcommit: new Map() }
@@ -97,12 +114,15 @@ async function updateOpenFile($: Engine, pane: PaneId, change: (open: OpenFile) 
   else await update($, commitOpenFile, change)
 }
 
-/** A key of the pane's keys row besides the walking ones: reload, back to the list. */
+/** A key of the pane's keys row: reload, back to the list. */
 export type ExtraKey = { name: string; hotkey: string; label: string; onPress: () => void }
 
-/** A number with its Czech noun: 1 soubor, 2 soubory, 5 souborů. */
-export function countOf(count: number, [one, few, many]: PluralForms) {
-  return `${count} ${count === 1 ? one : count >= 2 && count <= 4 ? few : many}`
+/** Keys drawn together, a slash apart (`n: prev / m: next change`): a pair that walks one way and back. */
+export type KeyGroup = readonly ExtraKey[]
+
+/** A number with its noun: 1 file, 5 files. */
+export function countOf(count: number, [one, many]: PluralForms) {
+  return `${count} ${count === 1 ? one : many}`
 }
 
 export const fileCount = (changes: RepositoryChanges) => changes.files.length + changes.hiddenFiles
@@ -123,6 +143,26 @@ async function toggleSecondary($: Engine, pane: PaneId) {
   if (isShown) return
   const hidden = reviewableFiles(await readSnapshot($, pane), true).filter(file => file.isSecondary)
   await updateOpenFile($, pane, open => (hidden.some(file => file.shownPath === open.path) ? { path: null, change: -1 } : open))
+}
+
+/**
+ * Draws the split diff one step to the left (`step` -1) or right (1) of
+ * left only, both, right only; at either end it stays. The pane then shows
+ * again where it was: the change the keys went to, or the open file's top.
+ */
+async function stepSide($: Engine, pane: PaneId, step: 1 | -1) {
+  await update($, diffSide, side => SIDES[Math.min(SIDES.length - 1, Math.max(0, SIDES.indexOf(side) + step))] ?? 'both')
+  const open = await readOpenFile($, pane)
+  if (open.path === null) return
+  if (open.change >= 0) await reveal($, pane, changeKey(open.path, open.change), 'center', fileKey(open.path))
+  else await reveal($, pane, fileKey(open.path), 'start')
+}
+
+/** The keys that step the sides: each names the view a press gives, and one at an end of the steps is left out. */
+function sideKeys($: Engine, pane: PaneId, side: DiffSide): KeyGroup {
+  const left: ExtraKey = { name: 'side-left', hotkey: KEYS.leftSide, label: side === 'right' ? 'both sides' : 'left only', onPress: () => void stepSide($, pane, -1) }
+  const right: ExtraKey = { name: 'side-right', hotkey: KEYS.rightSide, label: side === 'left' ? 'both sides' : 'right only', onPress: () => void stepSide($, pane, 1) }
+  return side === 'left' ? [right] : side === 'right' ? [left] : [left, right]
 }
 
 /**
@@ -175,7 +215,7 @@ async function moveChange($: Engine, pane: PaneId, step: 1 | -1) {
     const count = next === undefined ? 0 : changeCountOf(pane, next)
     if (next !== undefined && count > 0) return showChange($, pane, next, step === 1 ? 0 : count - 1)
   }
-  await toast($, step === 1 ? 'Žádná další změna.' : 'Žádná předchozí změna.')
+  await toast($, step === 1 ? 'No next change.' : 'No previous change.')
 }
 
 async function showChange($: Engine, pane: PaneId, file: FileDiff, change: number) {
@@ -189,7 +229,7 @@ async function moveFile($: Engine, pane: PaneId, step: 1 | -1) {
   const open = await readOpenFile($, pane)
   const index = files.findIndex(file => file.shownPath === open.path)
   const target = files[index === -1 ? (step === 1 ? 0 : files.length - 1) : index + step]
-  if (target === undefined) return toast($, step === 1 ? 'Žádný další soubor.' : 'Žádný předchozí soubor.')
+  if (target === undefined) return toast($, step === 1 ? 'No next file.' : 'No previous file.')
   await updateOpenFile($, pane, () => ({ path: target.shownPath, change: -1 }))
   await reveal($, pane, fileKey(target.shownPath), 'start')
 }
@@ -219,11 +259,12 @@ export async function toast($: Engine, text: string) {
 }
 
 /**
- * The pane's body: `heading` (what it shows), the keys row with `extraKeys`
- * after the walking ones, then a row per repository with its files under it,
- * the open one with its diff and the others one row each. A repository's
- * secondary files follow its reviewed ones behind a row that counts them,
- * listed while shown.
+ * The pane's body: `heading` (what it shows, none for the working trees), one
+ * row with the keys on the left and the counts on the right, then a row per
+ * repository with changes and its files under it, the open one with its diff
+ * and the others one row each. A repository's secondary files follow its
+ * reviewed ones behind a row that counts them, listed while shown. A
+ * repository with no change is left out, one that failed stays with its error.
  */
 export async function drawChanges(
   $: Engine,
@@ -232,20 +273,20 @@ export async function drawChanges(
   repositories: RepositoryChanges[],
   open: OpenFile,
   columns: number,
-  { heading, extraKeys }: { heading: RenderElement; extraKeys: ExtraKey[] },
+  { heading, extraKeys }: { heading: RenderElement | null; extraKeys: KeyGroup[] },
 ) {
   const { Box, Text } = kit
   const isSecondaryShown = await read($, showSecondary)
+  const side = await read($, diffSide)
   const files = repositories.flatMap(changes => changes.files)
   const reviewed = files.filter(file => !file.isGenerated)
-  const added = reviewed.reduce((sum, file) => sum + file.added, 0)
-  const removed = reviewed.reduce((sum, file) => sum + file.removed, 0)
   const count = repositories.reduce((sum, changes) => sum + fileCount(changes), 0)
   const generatedCount = files.length - reviewed.length
   const secondaryCount = reviewed.filter(file => file.isSecondary).length
   const listed = files.filter(file => isSecondaryShown || !file.isSecondary)
+  const shown = repositories.filter(changes => changes.error !== null || fileCount(changes) > 0)
   const aside = [
-    generatedCount > 0 ? `${countOf(generatedCount, GENERATED_FILES)} bez diffu` : null,
+    generatedCount > 0 ? countOf(generatedCount, GENERATED_FILES) : null,
     secondaryCount > 0 ? countOf(secondaryCount, SECONDARY_FILES) : null,
   ].filter(part => part !== null)
 
@@ -253,10 +294,10 @@ export async function drawChanges(
   // the one open file draws the rest.
   const frame = listed.reduce((sum, file) => sum + file.path.length + FILE_ROW_CHARS, 0) + 2 * columns
   const opened = reviewed.find(file => file.shownPath === open.path && (isSecondaryShown || !file.isSecondary))
-  const secondaryKey: ExtraKey[] =
+  const secondaryKey: KeyGroup[] =
     secondaryCount === 0
       ? []
-      : [{ name: 'secondary', hotkey: KEYS.secondary, label: isSecondaryShown ? 'skrýt vedlejší' : 'ukázat vedlejší', onPress: () => void toggleSecondary($, pane) }]
+      : [[{ name: 'secondary', hotkey: KEYS.secondary, label: isSecondaryShown ? 'hide secondary' : 'show secondary', onPress: () => void toggleSecondary($, pane) }]]
   const fit =
     opened === undefined || opened.isBinary || opened.hunks.length === 0
       ? null
@@ -270,19 +311,24 @@ export async function drawChanges(
       Box({
         flexDirection: 'row',
         children: [
-          Text({
-            dimColor: true,
-            children: [`${countOf(count, FILES)}${aside.length > 0 ? ` (${aside.join(', ')})` : ''} · `],
+          Box({ flexGrow: 1, flexShrink: 1, children: [keysRow($, kit, pane, [sideKeys($, pane, side), ...secondaryKey, ...extraKeys])] }),
+          Box({
+            flexShrink: 0,
+            marginLeft: 2,
+            flexDirection: 'row',
+            children: [
+              Text({ dimColor: true, children: [`${countOf(count, FILES)}${aside.length > 0 ? ` (${aside.join(', ')})` : ''} · `] }),
+              ...lineCounts(Text, reviewed),
+            ],
           }),
-          Text({ color: 'success', children: ['+' + added] }),
-          Text({ children: [' '] }),
-          Text({ color: 'error', children: ['-' + removed] }),
         ],
       }),
-      keysRow($, kit, pane, [...secondaryKey, ...extraKeys]),
-      Text({ dimColor: true, children: ['Enter nebo klik na soubor ho otevře či zavře · ↑↓ posun · Esc zavře panel'] }),
-      ...repositories.flatMap(changes => {
-        const drawn = (file: FileDiff) => drawFile($, kit, pane, file, file === opened, file === opened ? fit : null, columns)
+      shown.length === 0
+        ? Text({ dimColor: true, children: [`No changes in ${repositories.map(changes => changes.repository.label).join(', ')}.`] })
+        : null,
+      ...shown.flatMap(changes => {
+        const drawn = (file: FileDiff) =>
+          drawFile($, kit, pane, file, file === opened ? { fit, change: open.change, changeCount: fit === null ? 0 : changesIn(fit) } : null, columns, side)
         const secondary = changes.files.filter(file => file.isSecondary)
         return [
           repositoryRow(kit, changes),
@@ -291,7 +337,7 @@ export async function drawChanges(
           ...(isSecondaryShown ? secondary.map(drawn) : []),
           ...changes.files.filter(file => file.isGenerated).map(file => Box({ paddingLeft: 2, children: [generatedRow(kit, file)] })),
           changes.hiddenFiles > 0
-            ? Text({ dimColor: true, children: [`  … ${countOf(changes.hiddenFiles, OTHER_FILES)} bez diffu (limit ${MAX_FILES} souborů)`] })
+            ? Text({ dimColor: true, children: [`  … ${countOf(changes.hiddenFiles, MORE_FILES)} without a diff (limit ${MAX_FILES} files)`] })
             : null,
         ]
       }),
@@ -300,25 +346,33 @@ export async function drawChanges(
 }
 
 /**
- * The keys' row: each a plain Button drawn `m: další změna`, its hotkey pressing it while the pane holds
- * the focus; previous before next, as the keys sit on the keyboard.
+ * The keys' row: each a plain Button drawn `m: next change`, its hotkey
+ * pressing it while the pane holds the focus. The keys of a group are a slash
+ * apart, previous before next as they sit on the keyboard; the groups a dot.
  */
-export function keysRow($: Engine, { Box, Text, Button }: Kit, pane: PaneId | null, extraKeys: ExtraKey[]) {
-  const walking: ExtraKey[] =
+export function keysRow($: Engine, { Box, Text, Button }: Kit, pane: PaneId | null, extraKeys: KeyGroup[]) {
+  const walking: KeyGroup[] =
     pane === null
       ? []
       : [
-          { name: 'previous-change', hotkey: KEYS.previousChange, label: 'předchozí změna', onPress: () => void moveChange($, pane, -1) },
-          { name: 'next-change', hotkey: KEYS.nextChange, label: 'další změna', onPress: () => void moveChange($, pane, 1) },
-          { name: 'previous-file', hotkey: KEYS.previousFile, label: 'předchozí soubor', onPress: () => void moveFile($, pane, -1) },
-          { name: 'next-file', hotkey: KEYS.nextFile, label: 'další soubor', onPress: () => void moveFile($, pane, 1) },
+          [
+            { name: 'previous-change', hotkey: KEYS.previousChange, label: 'prev', onPress: () => void moveChange($, pane, -1) },
+            { name: 'next-change', hotkey: KEYS.nextChange, label: 'next change', onPress: () => void moveChange($, pane, 1) },
+          ],
+          [
+            { name: 'previous-file', hotkey: KEYS.previousFile, label: 'prev', onPress: () => void moveFile($, pane, -1) },
+            { name: 'next-file', hotkey: KEYS.nextFile, label: 'next file', onPress: () => void moveFile($, pane, 1) },
+          ],
         ]
   return Box({
     flexDirection: 'row',
     flexWrap: 'wrap',
-    children: [...walking, ...extraKeys].flatMap(({ name, hotkey, label, onPress }, index) => [
-      index === 0 ? null : Text({ dimColor: true, children: [' · '] }),
-      Button({ key: 'keys:' + name, hotkey, plain: true, onPress, children: [label] }),
+    children: [...walking, ...extraKeys].flatMap((group, groupIndex) => [
+      groupIndex === 0 ? null : Text({ dimColor: true, children: [' · '] }),
+      ...group.flatMap(({ name, hotkey, label, onPress }, index) => [
+        index === 0 ? null : Text({ dimColor: true, children: [' / '] }),
+        Button({ key: 'keys:' + name, hotkey, plain: true, onPress, children: [label] }),
+      ]),
     ]),
   })
 }
@@ -336,43 +390,38 @@ function secondaryRow($: Engine, { Box, Button }: Kit, pane: PaneId, changes: Re
         plain: true,
         dimColor: true,
         onPress: () => void toggleSecondary($, pane),
-        children: [`${isShown ? '▾' : '▸'} ${countOf(count, SECONDARY_FILES)}${isShown ? '' : ` (${KEYS.secondary} ukáže)`}`],
+        children: [`${isShown ? '▾' : '▸'} ${countOf(count, SECONDARY_FILES)}${isShown ? '' : ` (${KEYS.secondary} to show)`}`],
       }),
     ],
   })
 }
 
-/** A generated file's row in the list: its name and counts, dim, with nothing to open. */
+/** A generated file's row in the list: its status and name and its counts, dim, with nothing to open. */
 function generatedRow({ Box, Text }: Kit, file: FileDiff) {
   // An untracked file's counts come from its diff, which is not read for a generated one.
-  const sizes = file.status === 'untracked' ? [Text({ dimColor: true, children: ['nový'] })] : counts(Text, file)
+  const sizes = file.status === 'untracked' ? [] : [Text({ children: [' '] }), ...counts(Text, file)]
+  const { letter, color } = STATUS_MARKS[file.status]
   return Box({
     flexDirection: 'row',
     children: [
       // Under its repository's heading: the path from the repository's folder.
-      Box({ flexGrow: 1, flexShrink: 1, children: [Text({ dimColor: true, wrap: 'truncate-end', children: [file.path] })] }),
-      Box({ flexShrink: 0, flexDirection: 'row', children: [Text({ dimColor: true, children: ['generovaný, bez diffu '] }), ...sizes] }),
+      Box({
+        flexGrow: 1,
+        flexShrink: 1,
+        flexDirection: 'row',
+        children: [Text({ color, dimColor: true, children: [letter + ' '] }), Text({ dimColor: true, wrap: 'truncate-end', children: [file.path] })],
+      }),
+      Box({ flexShrink: 0, flexDirection: 'row', children: [Text({ dimColor: true, children: ['generated'] }), ...sizes] }),
     ],
   })
 }
 
-/** A repository's row in the list: its name, its branch, and its counts, an error or that nothing changed. */
+/** A repository's row in the list: its name, its branch, and its counts or an error. */
 function repositoryRow({ Box, Text }: Kit, changes: RepositoryChanges) {
-  const reviewed = changes.files.filter(file => !file.isGenerated)
-  const added = reviewed.reduce((sum, file) => sum + file.added, 0)
-  const removed = reviewed.reduce((sum, file) => sum + file.removed, 0)
-  const count = fileCount(changes)
   const state =
     changes.error !== null
       ? [Text({ color: 'error', children: [changes.error] })]
-      : count === 0
-        ? [Text({ dimColor: true, children: ['beze změn'] })]
-        : [
-            Text({ dimColor: true, children: [countOf(count, FILES) + ' '] }),
-            Text({ color: 'success', children: ['+' + added] }),
-            Text({ children: [' '] }),
-            Text({ color: 'error', children: ['-' + removed] }),
-          ]
+      : [Text({ dimColor: true, children: [countOf(fileCount(changes), FILES) + ' '] }), ...lineCounts(Text, changes.files.filter(file => !file.isGenerated))]
   return Box({
     flexDirection: 'row',
     marginTop: 1,
@@ -391,57 +440,91 @@ function repositoryRow({ Box, Text }: Kit, changes: RepositoryChanges) {
   })
 }
 
-/** A file: one row when closed; open, its name between two lines the whole width of the pane, then its diff. */
-function drawFile($: Engine, kit: Kit, pane: PaneId, file: FileDiff, isOpen: boolean, fit: Fit | null, columns: number) {
+/** The lines added and removed in the files, green and red: `+12 -4`. */
+function lineCounts(Text: Kit['Text'], files: FileDiff[]) {
+  const added = files.reduce((sum, file) => sum + file.added, 0)
+  const removed = files.reduce((sum, file) => sum + file.removed, 0)
+  return [Text({ color: 'success', children: ['+' + added] }), Text({ children: [' '] }), Text({ color: 'error', children: ['-' + removed] })]
+}
+
+/** What an open file draws: its diff as it fits, and the change the keys went to of how many. */
+type Opened = { fit: Fit | null; change: number; changeCount: number }
+
+/**
+ * A file: one row when closed; open, its name between two lines the whole
+ * width of the pane, with where the keys are among its changes, then its diff.
+ */
+function drawFile($: Engine, kit: Kit, pane: PaneId, file: FileDiff, opened: Opened | null, columns: number, side: DiffSide) {
   const { Box, Text } = kit
+  const position =
+    opened === null || opened.changeCount === 0
+      ? null
+      : opened.change >= 0
+        ? `change ${opened.change + 1} of ${opened.changeCount}`
+        : countOf(opened.changeCount, CHANGES)
   const name = Box({
     paddingLeft: 2,
-    children: [
-      // Keyed by the whole path, which tells two repositories' files apart; labelled
-      // with the path from the repository's folder, which the heading above names.
-      fileRow(kit, file, { key: fileKey(file.shownPath), label: (isOpen ? '▾ ' : '▸ ') + file.path, onPress: () => void toggleFile($, pane, file) }),
-    ],
+    children: [fileRow(kit, file, { isOpen: opened !== null, position, onPress: () => void toggleFile($, pane, file) })],
   })
-  if (!isOpen) return name
+  if (opened === null) return name
 
   const rule = () => Text({ dimColor: true, wrap: 'truncate-end', children: ['─'.repeat(columns)] })
   return Box({
     flexDirection: 'column',
     marginTop: 1,
     marginBottom: 1,
-    children: [rule(), name, rule(), body(kit, file, fit, columns)],
+    children: [rule(), name, rule(), body(kit, file, opened, columns, side)],
   })
 }
 
-/** A file's row: its name is the button, and its counts sit at the end of the row. */
-function fileRow({ Box, Text, Button }: Kit, file: FileDiff, { key, label, onPress }: { key: string; label: string; onPress: () => void }) {
+/**
+ * A file's row: the folding mark, its status letter in its color and its path
+ * are the button, its counts sit at the end of the row. Keyed by the whole
+ * path, which tells two repositories' files apart; labelled with the path from
+ * the repository's folder, which the heading above names.
+ */
+function fileRow(
+  { Box, Text, Button }: Kit,
+  file: FileDiff,
+  { isOpen, position, onPress }: { isOpen: boolean; position: string | null; onPress: () => void },
+) {
+  const { letter, color } = STATUS_MARKS[file.status]
   return Box({
     flexDirection: 'row',
     children: [
-      Box({ flexGrow: 1, flexShrink: 1, children: [Button({ key, plain: true, onPress, children: [label] })] }),
-      Box({ flexShrink: 0, flexDirection: 'row', children: counts(Text, file) }),
+      Box({
+        flexGrow: 1,
+        flexShrink: 1,
+        children: [
+          Button({
+            key: fileKey(file.shownPath),
+            plain: true,
+            onPress,
+            children: [isOpen ? '▾ ' : '▸ ', Text({ color, children: [letter] }), ' ' + file.path],
+          }),
+        ],
+      }),
+      Box({
+        flexShrink: 0,
+        flexDirection: 'row',
+        children: [position === null ? null : Text({ color: 'suggestion', children: [position + '  '] }), ...counts(Text, file)],
+      }),
     ],
   })
 }
 
 function counts(Text: Kit['Text'], file: FileDiff) {
-  const label = file.status === 'untracked' ? [Text({ dimColor: true, children: ['nový '] })] : []
-  if (file.isBinary) return [...label, Text({ dimColor: true, children: ['binární'] })]
-  return [
-    ...label,
-    Text({ color: 'success', children: ['+' + file.added] }),
-    Text({ children: [' '] }),
-    Text({ color: 'error', children: ['-' + file.removed] }),
-  ]
+  if (file.isBinary) return [Text({ dimColor: true, children: ['binary'] })]
+  return lineCounts(Text, [file])
 }
 
-function body(kit: Kit, file: FileDiff, fit: Fit | null, columns: number) {
+function body(kit: Kit, file: FileDiff, { fit, change }: Opened, columns: number, side: DiffSide) {
   const { Text } = kit
-  if (file.isBinary) return Text({ dimColor: true, children: ['Binární soubor.'] })
+  if (file.isBinary) return Text({ dimColor: true, children: ['Binary file.'] })
   if (fit === null) {
-    const empty = file.status === 'deleted' ? 'Smazaný prázdný soubor.' : 'Žádné změny k zobrazení.'
+    const empty = file.status === 'deleted' ? 'Deleted empty file.' : 'No changes to show.'
     return Text({ dimColor: true, children: [empty] })
   }
 
-  return drawFit(kit, fit, file.shownPath, columns, change => changeKey(file.shownPath, change))
+  return drawFit(kit, fit, file.shownPath, columns, index => changeKey(file.shownPath, index), side, change)
 }

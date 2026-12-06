@@ -1,10 +1,10 @@
-# subdiff (Czech labels)
+# subdiff
 
 `/subdiff` opens a pane with the uncommitted changes of several git repositories at once, each diff in
 two columns: removed lines on the left, added lines on the right. `/subdiffcommit <folder>` lists the
 commits of one repository and draws the one picked the same way. Fork of
 [neteye-platform/cc-split-diff-view](https://github.com/neteye-platform/cc-split-diff-view) 1.2.1
-(MIT OR Apache-2.0): its `/diffsplit` pane, reading more than one repository, with Czech labels. The
+(MIT OR Apache-2.0): its `/diffsplit` pane, reading more than one repository. The
 redrawing of the Edit, Write and Bash results in the transcript is left out.
 
 | Command | What it reads |
@@ -15,18 +15,30 @@ redrawing of the Edit, Write and Bash results in the transcript is left out.
 
 ## /subdiff
 
-For each repository the pane lists its branch and its changed files against `HEAD`, untracked files
-included (`.gitignore` respected); each file shows its path from its repository's folder, which the
-repository's heading above it names (`src/...` under `backend`). One file is open at a time, with its diff under its name; the
-others are one row each. `/subdiff` opens the first file with a diff.
+For each repository with a change the pane lists its branch and its changed files against `HEAD`,
+untracked files included (`.gitignore` respected); a repository with none is left out. Each file shows
+its status letter as git's short status has it, in color (`M` changed, `N` new, tracked or not, `D`
+deleted), then its path from its repository's folder, which the repository's heading above it names
+(`src/...` under `backend`). One file is open at a time, with its diff under its name; the others are
+one row each. `/subdiff` opens the first file with a diff.
 
-Next sits on the right, as on the keyboard: `n` `m` for the changes, `j` `k` for the files.
+The top row holds the keys on the left and the counts on the right: files, generated and secondary
+ones, lines added and removed. Next sits on the right, as on the keyboard: `n` `m` for the changes,
+`j` `k` for the files, drawn as a pair (`n: prev / m: next change`).
+
+One side alone draws its lines over the whole width; the lines only the other side has are one dim
+row a run (`+ 3 added lines` under the old side, `- 3 removed lines` under the new), and the change
+keys still stop there. The choice holds for both panes and outlasts a reload.
+
+The change the keys went to has a bar in the accent color beside its rows, and the open file's row
+says where they are, `change 3 of 7`, in the same color (`7 changes` before the first press).
 
 | Key | What it does |
 | :- | :- |
 | `m` | Next change; past the open file's last one, the next file with a change opens on its first, and the open one closes |
 | `n` | Previous change; before the first one, the previous file opens on its last change |
 | `k` / `j` | Next / previous file, opened at its top |
+| `h` / `l` | Steps the diff through left only, both sides and right only: the old or the new side alone over the whole width, or both half each; the row names what a press gives, and a key at its end is left out |
 | `v` | Lists the secondary files and has the keys walk them; again, hides them |
 | `r` | Reloads |
 | `Enter` or a click on a file | Opens it, or closes it when it is the open one |
@@ -46,20 +58,20 @@ fullscreen layout the whole window is the tallest pane above the prompt.
 
 Lock files (`pnpm-lock.yaml`, `composer.lock`, `symfony.lock` and the like) and the files a repository
 marks `linguist-generated` in its `.gitattributes` (the generated SDK, the e-mail build) need no review:
-they are listed dim, with their counts and `generovaný, bez diffu`, their diff is never read, and they
+they are listed dim, with their counts and `generated`, their diff is never read, and they
 count toward no limit.
 
 Secondary files (docs, translations) are the ones a repository marks `subdiff-secondary` in its
 `.gitattributes`, or GitHub's `linguist-documentation`; a generated file stays generated. Their
 diffs are read, at most 100 apart from the others, but they wait behind one row per repository,
-`▸ 14 vedlejších souborů (v ukáže)`, and the keys skip them; `v` or a press on that row lists them
+`▸ 14 secondary files (v to show)`, and the keys skip them; `v` or a press on that row lists them
 after the reviewed files and the keys walk them, in both panes. Git and GitHub do not read the
 attribute, so marking files changes nothing else. A pattern is unmarked again on a later line:
 `/messages/cs/** -subdiff-secondary` keeps the Czech source text under review.
 
 The diffs of at most 100 other files are read, shared by the repositories in their order; the rest are
 counted. The open file draws at most 1200 rows and what is left of 80000 characters after the file rows
-(the engine draws one tree of at most 100000); what is cut says `… dalších N řádků`, and the keys stop
+(the engine draws one tree of at most 100000); what is cut says `… N more lines`, and the keys stop
 at the last change drawn. Colors and syntax highlighting are Claude Code's own (the `Code` element with
 `format: 'diff'`).
 

@@ -11,7 +11,7 @@ import type { Repository, RepositoryChanges, Snapshot } from '../types'
 /** The command, as `register.ts` registers it at session start. */
 export const SUBDIFF_COMMAND = {
   name: 'subdiff',
-  description: 'Necommitnuté změny repa sezení a rep v podsložkách ve dvou sloupcích; /subdiff backend frontend ukáže jen tato',
+  description: 'Uncommitted changes of the session repository and the repositories in its subfolders, side by side; /subdiff backend frontend shows only those',
 }
 
 /** How often the open pane looks for changes made outside the tools Claude runs. */
@@ -61,12 +61,12 @@ export function registerSubdiff(on: On) {
     const current = await readSnapshot($, PANE)
     const open = await readOpenFile($, PANE)
 
-    if (current === null) return kit.Text({ dimColor: true, children: ['Změny načte /subdiff.'] })
+    if (current === null) return kit.Text({ dimColor: true, children: ['Run /subdiff to load the changes.'] })
     if (current.kind === 'error') return kit.Text({ color: 'error', children: [current.message] })
 
     return drawChanges($, kit, PANE, current.repositories, open, e.props.bodyColumns, {
-      heading: kit.Text({ bold: true, children: ['Necommitnuté změny'] }),
-      extraKeys: [{ name: 'reload', hotkey: KEYS.reload, label: 'obnovit', onPress: () => void reloadNow($) }],
+      heading: null,
+      extraKeys: [[{ name: 'reload', hotkey: KEYS.reload, label: 'reload', onPress: () => void reloadNow($) }]],
     })
   })
 
@@ -87,7 +87,7 @@ async function load($: Engine, { isReload }: { isReload: boolean }): Promise<Sna
 
 async function ask($: Engine, repositories: Repository[]): Promise<Snapshot> {
   if (repositories.length === 0) {
-    return { kind: 'error', message: 'Ve složce sezení ani v jejích podsložkách není žádný git repozitář.' }
+    return { kind: 'error', message: 'No git repository in the session folder or its subfolders.' }
   }
 
   // One after another, so the file limits are shared: the first repositories take what they need.
@@ -161,7 +161,7 @@ async function refresh($: Engine) {
 function summary(repositories: RepositoryChanges[]) {
   const total = repositories.reduce((sum, changes) => sum + fileCount(changes), 0)
   const labels = repositories.map(changes => changes.repository.label).join(', ')
-  if (total === 0) return `Žádné necommitnuté změny (${labels}).`
+  if (total === 0) return `No uncommitted changes (${labels}).`
   const parts = repositories.filter(changes => fileCount(changes) > 0).map(changes => `${changes.repository.label} ${fileCount(changes)}`)
-  return `Subdiff otevřen: ${countOf(total, CHANGED_FILES)} (${parts.join(', ')}).`
+  return `Subdiff open: ${countOf(total, CHANGED_FILES)} (${parts.join(', ')}).`
 }

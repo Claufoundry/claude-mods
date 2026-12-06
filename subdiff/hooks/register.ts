@@ -1,6 +1,6 @@
 // Fork of neteye-platform/cc-split-diff-view 1.2.1 (MIT OR Apache-2.0,
 // https://github.com/neteye-platform/cc-split-diff-view): its /diffsplit pane,
-// reading several git repositories or one commit, with Czech labels. The
+// reading several git repositories or one commit. The
 // redrawing of the Edit, Write and Bash results in the transcript is left out.
 import type { On } from 'claude-code'
 

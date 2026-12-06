@@ -80,9 +80,15 @@ export type Commit = {
   parents: string[]
   subject: string
   author: string
-  /** The author date, as `git log` wrote it (`05. 12. 2026 18:37`). */
+  /** The author date, as `git log` wrote it (`2026-12-05 18:37`). */
   date: string
 }
+
+/**
+ * Which columns of the open file's split diff the panes draw: both, half the
+ * width each, or the old (`left`) or the new (`right`) one over the whole width.
+ */
+export type DiffSide = 'left' | 'both' | 'right'
 
 /** The commits `/subdiffcommit` lists for its folder, or why it has none. */
 export type CommitList =
@@ -108,6 +114,8 @@ declare module 'claude-code' {
       commitOpen: Shaped<OpenFile>
       /** Whether both panes list the secondary files and the keys walk them. */
       showSecondary: Shaped<boolean>
+      /** Which columns of the split diff both panes draw. */
+      diffSide: Shaped<DiffSide>
     }
   }
 }

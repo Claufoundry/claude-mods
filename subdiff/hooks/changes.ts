@@ -134,7 +134,7 @@ export function baseName(folder: string) {
 export async function askRepository(git: Git, repository: Repository, range: DiffRange, limits: FileLimits): Promise<RepositoryChanges> {
   const failed = (error: string): RepositoryChanges => ({ repository, branch: '', files: [], hiddenFiles: 0, error })
 
-  if (!(await isWorkTree(git))) return failed('Není git repozitář.')
+  if (!(await isWorkTree(git))) return failed('Not a git repository.')
 
   const commits = range.to === null ? [range.from] : [range.from, range.to]
   const [nameStatus, numstat, others, branch] = await Promise.all([

@@ -40,14 +40,14 @@ const added = (lines: number) =>
     '',
   ].join('\n')
 
-/** A changed file of the fake git: a new file of `lines` lines, or the `diff` given. */
-type FakeFile = { name: string; lines: number; diff?: string }
+/** A changed file of the fake git: a new file of `lines` lines, or the `diff` given; `status` as `--name-status` prints it, `A` when left out. */
+type FakeFile = { name: string; lines: number; diff?: string; status?: 'A' | 'M' | 'D' }
 
 /** A file of `changes` one-line changes, each four unchanged lines apart: one hunk, `changes` stops for the keys. */
 const changedLines = (name: string, changes: number): FakeFile => {
   const body = Array.from({ length: changes }, (_, i) => [`-old ${i}`, `+new ${i}`, ' a', ' b', ' c', ' d']).flat()
   const lines = changes * 5
-  return { name, lines: changes, diff: [`@@ -1,${lines} +1,${lines} @@`, ...body, ''].join('\n') }
+  return { name, lines: changes, status: 'M', diff: [`@@ -1,${lines} +1,${lines} @@`, ...body, ''].join('\n') }
 }
 
 /**
@@ -124,7 +124,7 @@ function engine(on: On, repositories: Record<string, FakeRepository>, subfolders
             : 'unspecified'
       return out(paths.flatMap(path => attributes.map(attribute => `${path}\0${attribute}\0${valueOf(path, attribute)}\0`)).join(''))
     }
-    if (git.includes('--name-status')) return out(fake.files.map(file => `A\0${file.name}\0`).join(''))
+    if (git.includes('--name-status')) return out(fake.files.map(file => `${file.status ?? 'A'}\0${file.name}\0`).join(''))
     if (git.includes('--numstat')) return out(fake.files.map(file => `${file.lines}\t0\t${file.name}\0`).join(''))
     if (git.includes('--abbrev-ref')) return out(fake.branch + '\n')
     if (git.includes('rev-parse')) return out('true\n')
@@ -148,7 +148,7 @@ test('with no folder named, the session folder and every subfolder holding a rep
   const tree = engine(on, { '.': repository(1), backend: repository(2), frontend: repository(0) }, ['backend', 'docs', 'frontend'])
   const answer = await $.command.run(run(''))
 
-  expect(answer.text).toBe('Subdiff otevřen: 3 změněné soubory (shop 1, backend 2).')
+  expect(answer.text).toBe('Subdiff open: 3 changed files (shop 1, backend 2).')
   // A split diff wants the width: the pane asks for the whole window.
   expect(tree.placements).toEqual(['full'])
   // Git ran in the three repositories and nowhere else.
@@ -161,8 +161,9 @@ test('with no folder named, the session folder and every subfolder holding a rep
   }
   expect(await ui.find({ type: 'Text', text: /^shop$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^ \(master\)$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /beze změn/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /3 soubory/ })).toBeDefined()
+  // A repository with no change is left out.
+  expect(await ui.find({ type: 'Text', text: /^frontend$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^3 files · $/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -180,7 +181,7 @@ test('the folders named are the only ones read', async ($, on) => {
   const tree = engine(on, { '.': repository(1), backend: repository(2), frontend: repository(1) }, ['backend', 'frontend'])
   const answer = await $.command.run(run('frontend/'))
 
-  expect(answer.text).toBe('Subdiff otevřen: 1 změněný soubor (frontend 1).')
+  expect(answer.text).toBe('Subdiff open: 1 changed file (frontend 1).')
   expect([...new Set(tree.calls.map(call => call.cwd))]).toEqual(['frontend'])
 
   const ui = await $.ui.mount(PANE)
@@ -194,7 +195,7 @@ test('a named folder git does not work in gets its own error row, the others sti
   await $.command.run(run('backend missing'))
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /Není git repozitář/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Not a git repository/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'file:backend/f0.txt' })).toBeDefined()
   await ui.unmount()
 })
@@ -202,7 +203,7 @@ test('a named folder git does not work in gets its own error row, the others sti
 test('a folder with no repository in it or under it says so', async ($, on) => {
   engine(on, {}, ['docs'])
   const answer = await $.command.run(run(''))
-  expect(answer.text).toContain('není žádný git repozitář')
+  expect(answer.text).toContain('No git repository')
 })
 
 // A repository the session's own one does not ignore is listed by `ls-files --others` as its folder.
@@ -224,7 +225,7 @@ test('the file limit is shared by the repositories and the rest is counted', asy
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Button', key: 'file:frontend/f19.txt' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'file:frontend/f20.txt' })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /bez diffu/ }))?.text).toContain('10 dalších souborů')
+  expect((await ui.find({ type: 'Text', text: /without a diff/ }))?.text).toContain('10 more files')
   await ui.unmount()
 })
 
@@ -265,7 +266,7 @@ test('an open file too long for the pane still draws, and says what it left out'
   await $.command.run(run('backend'))
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /dalších \d+ řádků/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /\d+ more lines/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -277,7 +278,7 @@ test('lock files and files the repository marks generated are listed without a d
   ]
   const tree = engine(on, { frontend: repositoryOf(files, ['src/api/sdk/new.ts'], ['src/api/sdk/client.ts', 'src/api/sdk/new.ts']) })
   const answer = await $.command.run(run('frontend'))
-  expect(answer.text).toBe('Subdiff otevřen: 4 změněné soubory (frontend 4).')
+  expect(answer.text).toBe('Subdiff open: 4 changed files (frontend 4).')
 
   // Git is asked for the diff of the file to review alone.
   const fileDiffs = tree.calls.filter(call => call.git.includes(' diff ') && call.git.includes(' -- '))
@@ -290,10 +291,10 @@ test('lock files and files the repository marks generated are listed without a d
     // Under the frontend heading, without the folder in front.
     expect(await ui.find({ type: 'Text', text: path })).toBeDefined()
   }
-  expect((await ui.findAll({ type: 'Text', text: /generovaný, bez diffu/ })).length).toBe(3)
-  expect(await ui.find({ type: 'Text', text: /4 soubory \(3 generované bez diffu\)/ })).toBeDefined()
+  expect((await ui.findAll({ type: 'Text', text: /^generated$/ })).length).toBe(3)
+  expect(await ui.find({ type: 'Text', text: /4 files \(3 generated\)/ })).toBeDefined()
   // Nothing of the generated files is cut, as nothing of them is drawn.
-  expect(await ui.find({ type: 'Text', text: /dalších \d+ řádků/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /\d+ more lines/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -304,7 +305,7 @@ test('a generated file takes nothing of the file limit', async ($, on) => {
 
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Button', key: 'file:frontend/src/app.ts' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /bez diffu \(limit/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /without a diff \(limit/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -321,7 +322,7 @@ test('one file is open at a time: the first with a diff, the others one row each
 
   const ui = await $.ui.mount(PANE)
   expect(await openState(ui)).toEqual(['change:backend/a.ts:0', 'change:backend/a.ts:1'])
-  expect((await ui.find({ type: 'Button', key: 'file:backend/a.ts' }))?.text).toBe('▾ a.ts')
+  expect((await ui.find({ type: 'Button', key: 'file:backend/a.ts' }))?.text).toBe('▾ M a.ts')
   expect((await ui.find({ type: 'Button', key: 'file:backend/b.ts' }))?.text).toContain('▸')
   // One file open: its name between two rules, and no other.
   expect((await ui.findAll({ type: 'Text', text: /^─+$/ })).length).toBe(2)
@@ -333,7 +334,7 @@ test('the next-change key walks the changes and opens the next file past the las
   await $.command.run(run('backend'))
   const ui = await $.ui.mount(PANE)
   const keys = await ui.find({ type: 'Button', key: 'keys:next-change' })
-  expect(keys?.text).toContain('další změna')
+  expect(keys?.text).toContain('next change')
 
   await ui.press({ key: 'keys:next-change' })
   await ui.press({ key: 'keys:next-change' })
@@ -390,8 +391,8 @@ test('secondary files wait behind a row that counts them, and the keys skip them
   // Its diff is read, but it is not listed: one row counts it.
   expect(tree.calls.some(call => call.git.endsWith('-- docs/guide.md'))).toBe(true)
   expect(await ui.find({ type: 'Button', key: 'file:backend/docs/guide.md' })).toBeUndefined()
-  expect((await ui.find({ type: 'Button', key: 'secondary:backend' }))?.text).toBe('▸ 1 vedlejší soubor (v ukáže)')
-  expect(await ui.find({ type: 'Text', text: /^3 soubory \(1 vedlejší soubor\) · $/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'secondary:backend' }))?.text).toBe('▸ 1 secondary file (v to show)')
+  expect(await ui.find({ type: 'Text', text: /^3 files \(1 secondary file\) · $/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'keys:secondary' }))?.props.hotkey).toBe('v')
 
   // The keys walk a.ts and b.ts only.
@@ -409,13 +410,13 @@ test('the secondary key lists them and has the keys walk them; again it hides th
   const ui = await $.ui.mount(PANE)
 
   await ui.press({ key: 'keys:secondary' })
-  expect((await ui.find({ type: 'Button', key: 'secondary:backend' }))?.text).toBe('▾ 1 vedlejší soubor')
-  expect((await ui.find({ type: 'Button', key: 'keys:secondary' }))?.text).toBe('skrýt vedlejší')
+  expect((await ui.find({ type: 'Button', key: 'secondary:backend' }))?.text).toBe('▾ 1 secondary file')
+  expect((await ui.find({ type: 'Button', key: 'keys:secondary' }))?.text).toBe('hide secondary')
   // Listed after the reviewed files, walked after them.
   await ui.press({ key: 'keys:next-file' })
   await ui.press({ key: 'keys:next-file' })
   expect(await openState(ui)).toEqual(['change:backend/docs/guide.md:0'])
-  expect((await ui.find({ type: 'Button', key: 'file:backend/docs/guide.md' }))?.text).toBe('▾ docs/guide.md')
+  expect((await ui.find({ type: 'Button', key: 'file:backend/docs/guide.md' }))?.text).toBe('▾ M docs/guide.md')
 
   // A press on the counting row hides them again: the one open closes.
   await ui.press({ key: 'secondary:backend' })
@@ -433,8 +434,8 @@ test('secondary files take nothing of the file limit, and a generated file stays
   const ui = await $.ui.mount(PANE)
 
   // All 100 reviewed files and the 3 secondary ones are read: nothing is over the limit.
-  expect(await ui.find({ type: 'Text', text: /bez diffu \(limit/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Button', key: 'secondary:backend' }))?.text).toBe('▸ 3 vedlejší soubory (v ukáže)')
+  expect(await ui.find({ type: 'Text', text: /without a diff \(limit/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'secondary:backend' }))?.text).toBe('▸ 3 secondary files (v to show)')
   expect(await ui.find({ type: 'Text', text: 'docs/api.json' })).toBeDefined()
   await ui.unmount()
 })
@@ -463,14 +464,118 @@ test('a reload keeps the file open', async ($, on) => {
   await ui.unmount()
 })
 
-test('counts take the Czech plural', () => {
-  const files = ['soubor', 'soubory', 'souborů'] as const
-  expect([0, 1, 2, 4, 5, 22].map(count => countOf(count, files))).toEqual([
-    '0 souborů',
-    '1 soubor',
-    '2 soubory',
-    '4 soubory',
-    '5 souborů',
-    '22 souborů',
-  ])
+test('a repository with no change is left out; with none changed, the pane says which were read', async ($, on) => {
+  engine(on, { backend: repository(0), frontend: repository(0) })
+  const answer = await $.command.run(run('backend frontend'))
+  expect(answer.text).toBe('No uncommitted changes (backend, frontend).')
+
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /^backend$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'No changes in backend, frontend.' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a file shows its status letter before its path: M changed, N new, D deleted', async ($, on) => {
+  const files: FakeFile[] = [changedLines('a.ts', 1), { name: 'b.ts', lines: 1 }, { name: 'c.ts', lines: 1, status: 'D' }]
+  engine(on, { backend: repositoryOf(files, ['d.ts']) })
+  await $.command.run(run('backend'))
+  const ui = await $.ui.mount(PANE)
+
+  const letters = { 'a.ts': ['M', 'warning'], 'b.ts': ['N', 'success'], 'c.ts': ['D', 'error'], 'd.ts': ['N', 'success'] }
+  for (const [path, [letter, color]] of Object.entries(letters)) {
+    expect((await ui.find({ type: 'Button', key: 'file:backend/' + path }))?.text).toContain(`${letter} ${path}`)
+  }
+  expect((await ui.findAll({ type: 'Text', text: 'D' })).map(text => text.props.color)).toContain('error')
+  expect((await ui.findAll({ type: 'Text', text: 'M' })).map(text => text.props.color)).toContain('warning')
+  await ui.unmount()
+})
+
+test('the keys sit on one row with the counts: a pair a slash apart, groups a dot apart', async ($, on) => {
+  engine(on, { backend: repositoryOf([changedLines('a.ts', 1)]) })
+  await $.command.run(run('backend'))
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ type: 'Button', key: 'keys:previous-change' }))?.text).toBe('prev')
+  expect((await ui.find({ type: 'Button', key: 'keys:next-change' }))?.props.hotkey).toBe('m')
+  // n/m, j/k and h/l.
+  expect((await ui.findAll({ type: 'Text', text: ' / ' })).length).toBe(3)
+  // No heading and no hint row: the working trees need no name, the keys say what they do.
+  expect(await ui.find({ type: 'Text', text: /Esc/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('h and l step the diff through left only, both sides and right only; a key at its end is left out', async ($, on) => {
+  engine(on, { backend: repositoryOf([changedLines('a.ts', 2)]) })
+  await $.command.run(run('backend'))
+  const ui = await $.ui.mount(PANE)
+  const label = async (key: string) => (await ui.find({ type: 'Button', key: 'keys:' + key }))?.text
+  const codes = async () => (await ui.findAll({ type: 'Code' })).length
+
+  expect(await label('side-left')).toBe('left only')
+  expect((await ui.find({ type: 'Button', key: 'keys:side-left' }))?.props.hotkey).toBe('h')
+  expect(await label('side-right')).toBe('right only')
+  expect((await ui.find({ type: 'Button', key: 'keys:side-right' }))?.props.hotkey).toBe('l')
+  const both = await codes()
+  expect(await ui.find({ type: 'Text', text: /^│+$/ })).toBeDefined()
+
+  // One column over the whole width: a line a row, no rule between columns.
+  await ui.press({ key: 'keys:side-left' })
+  expect(await codes()).toBe(both / 2)
+  expect(await ui.find({ type: 'Text', text: /^│+$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'keys:side-left' })).toBeUndefined()
+  expect(await label('side-right')).toBe('both sides')
+  // The keys still find the changes.
+  expect(await openState(ui)).toEqual(['change:backend/a.ts:0', 'change:backend/a.ts:1'])
+
+  await ui.press({ key: 'keys:side-right' })
+  expect(await codes()).toBe(both)
+  await ui.press({ key: 'keys:side-right' })
+  expect(await codes()).toBe(both / 2)
+  expect(await label('side-left')).toBe('both sides')
+  expect(await ui.find({ type: 'Button', key: 'keys:side-right' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('one side alone draws the lines only the other side has as one row a run', async ($, on) => {
+  engine(on, { backend: repositoryOf([{ name: 'n.ts', lines: 3 }]) })
+  await $.command.run(run('backend'))
+  const ui = await $.ui.mount(PANE)
+
+  // A new file: nothing on the left, its three lines on the right.
+  await ui.press({ key: 'keys:side-left' })
+  expect(await ui.find({ type: 'Text', text: '+ 3 added lines' })).toBeDefined()
+  expect(await ui.findAll({ type: 'Code' })).toHaveLength(0)
+  expect(await openState(ui)).toEqual(['change:backend/n.ts:0'])
+
+  await ui.press({ key: 'keys:side-right' })
+  await ui.press({ key: 'keys:side-right' })
+  expect(await ui.find({ type: 'Text', text: /added line/ })).toBeUndefined()
+  expect(await ui.findAll({ type: 'Code' })).toHaveLength(3)
+  await ui.unmount()
+})
+
+test('the rows of the change the keys went to carry a bar, and the open file says which change of how many', async ($, on) => {
+  engine(on, { backend: repositoryOf([changedLines('a.ts', 3)]) })
+  await $.command.run(run('backend'))
+  const ui = await $.ui.mount(PANE)
+  const bars = async () => (await ui.findAll({ type: 'Text', text: /^▌+$/ })).length
+
+  // Opened at its top: no change is current yet, the row counts them.
+  expect(await bars()).toBe(0)
+  expect(await ui.find({ type: 'Text', text: /^3 changes/ })).toBeDefined()
+
+  await ui.press({ key: 'keys:next-change' })
+  await ui.press({ key: 'keys:next-change' })
+  // Each change of the fake file is one row: one bar, beside the second change.
+  expect(await bars()).toBe(1)
+  expect(await ui.find({ type: 'Text', text: /^change 2 of 3/ })).toBeDefined()
+
+  // One side alone keeps the bar.
+  await ui.press({ key: 'keys:side-right' })
+  expect(await bars()).toBe(1)
+  await ui.unmount()
+})
+
+test('counts take the singular for one', () => {
+  expect([0, 1, 2, 22].map(count => countOf(count, ['file', 'files']))).toEqual(['0 files', '1 file', '2 files', '22 files'])
 })

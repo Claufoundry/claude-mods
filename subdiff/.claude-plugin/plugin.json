@@ -1,8 +1,10 @@
 {
   "name": "subdiff",
   "version": "0.1.0",
-  "description": "/subdiff: the uncommitted changes of the session's repository and of the git repositories in its subfolders (or the ones named) in one pane, each diff in two columns, with Czech labels (fork of neteye-platform/cc-split-diff-view)",
+  "description": "/subdiff: the uncommitted changes of the session's repository and of the git repositories in its subfolders (or the ones named) in one pane, each diff in two columns (fork of neteye-platform/cc-split-diff-view)",
   "types": "./types/index.d.ts",
-  "author": { "name": "MartkCz" },
+  "author": {
+    "name": "MartkCz"
+  },
   "license": "MIT OR Apache-2.0"
 }

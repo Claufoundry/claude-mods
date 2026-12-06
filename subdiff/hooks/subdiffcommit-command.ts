@@ -12,7 +12,7 @@ import type { Commit, CommitList, Repository } from '../types'
 /** The command, as `register.ts` registers it at session start. */
 export const SUBDIFFCOMMIT_COMMAND = {
   name: 'subdiffcommit',
-  description: 'Commity aktuální větve zadané složky; vybraný commit ukáže ve dvou sloupcích: /subdiffcommit backend',
+  description: 'Commits of the current branch of a folder; the one picked is shown side by side: /subdiffcommit backend',
 }
 
 /**
@@ -34,9 +34,9 @@ const PANE_ROWS = 2 + 1 + LISTED_COMMITS * 3 + 1
  */
 const FIELD_SEPARATOR = '\u001f'
 const LOG_FORMAT = ['%H', '%h', '%P', '%s', '%an', '%ad'].join('%x1f')
-const DATE_FORMAT = 'format:%d. %m. %Y %H:%M'
+const DATE_FORMAT = 'format:%Y-%m-%d %H:%M'
 
-const COMMITS: PluralForms = ['commit', 'commity', 'commitů']
+const COMMITS: PluralForms = ['commit', 'commits']
 
 // Change the tag when the fields of a value change: it declines what an
 // earlier version stored, which outlives a reload.
@@ -57,7 +57,7 @@ export function registerSubdiffCommit(on: On) {
     const words = e.args.split(/\s+/).filter(word => word !== '')
     const [word] = words
     if (word === undefined) return { text: await folderNeeded($) }
-    if (words.length > 1) return { text: 'Zadej jen jednu složku: /subdiffcommit backend' }
+    if (words.length > 1) return { text: 'Name one folder only: /subdiffcommit backend' }
 
     const list = await listCommits($, namedRepository(word, baseName(await $.session.cwd())))
     if (list.kind === 'error') return { text: list.message }
@@ -75,12 +75,12 @@ export function registerSubdiffCommit(on: On) {
     const list = await read($, commitList)
     const picked = await read($, pickedCommit)
 
-    if (list === null) return kit.Text({ dimColor: true, children: ['Commity načte /subdiffcommit <složka>.'] })
+    if (list === null) return kit.Text({ dimColor: true, children: ['Run /subdiffcommit <folder> to list the commits.'] })
     if (list.kind === 'error') return kit.Text({ color: 'error', children: [list.message] })
     if (picked === null) return drawCommitList($, kit, list)
 
     const current = await readSnapshot($, PANE)
-    if (current === null) return kit.Text({ dimColor: true, children: [`Načítám ${picked.shortHash}…`] })
+    if (current === null) return kit.Text({ dimColor: true, children: [`Loading ${picked.shortHash}…`] })
     if (current.kind === 'error') return kit.Text({ color: 'error', children: [current.message] })
 
     const open = await readOpenFile($, PANE)
@@ -88,9 +88,11 @@ export function registerSubdiffCommit(on: On) {
       heading: commitHeading(kit, picked),
       // The list runs newest first: newer is up, so its key is left of older's, as on the keyboard.
       extraKeys: [
-        { name: 'newer-commit', hotkey: KEYS.newerCommit, label: 'novější commit', onPress: () => void stepCommit($, picked, -1) },
-        { name: 'older-commit', hotkey: KEYS.olderCommit, label: 'starší commit', onPress: () => void stepCommit($, picked, 1) },
-        { name: 'back', hotkey: KEYS.back, label: 'zpět na commity', onPress: () => void backToList($, picked) },
+        [
+          { name: 'newer-commit', hotkey: KEYS.newerCommit, label: 'newer', onPress: () => void stepCommit($, picked, -1) },
+          { name: 'older-commit', hotkey: KEYS.olderCommit, label: 'older commit', onPress: () => void stepCommit($, picked, 1) },
+        ],
+        [{ name: 'back', hotkey: KEYS.back, label: 'back to commits', onPress: () => void backToList($, picked) }],
       ],
     })
   })
@@ -99,19 +101,19 @@ export function registerSubdiffCommit(on: On) {
 /** The answer to `/subdiffcommit` with no folder: how to name one, and the repositories found. */
 async function folderNeeded($: Engine) {
   const found = (await chooseRepositories($, '')).map(repository => repository.folder)
-  const hint = found.length === 0 ? '' : ` Repa ve složce sezení: ${found.join(', ')}.`
-  return `Zadej složku repa: /subdiffcommit backend.${hint}`
+  const hint = found.length === 0 ? '' : ` Repositories in the session folder: ${found.join(', ')}.`
+  return `Name a repository folder: /subdiffcommit backend.${hint}`
 }
 
 /** The newest commits of the folder's current branch that touch the folder. */
 async function listCommits($: Engine, repository: Repository): Promise<CommitList> {
   const git = gitIn($, repository.folder)
-  if (!(await isWorkTree(git))) return { kind: 'error', message: `${repository.label}: Není git repozitář.` }
+  if (!(await isWorkTree(git))) return { kind: 'error', message: `${repository.label}: Not a git repository.` }
 
   const log = await git(['log', '-z', `-n${LISTED_COMMITS}`, `--format=${LOG_FORMAT}`, `--date=${DATE_FORMAT}`, '--', '.'])
   if (log.exitCode !== 0) return { kind: 'error', message: `${repository.label}: ${log.stderr.trim() || 'git log selhal.'}` }
   const commits = parseCommits(log.stdout)
-  if (commits.length === 0) return { kind: 'error', message: `${repository.label}: Ve větvi není žádný commit.` }
+  if (commits.length === 0) return { kind: 'error', message: `${repository.label}: No commit on the branch.` }
   return { kind: 'commits', repository, branch: await branchOf(git), commits }
 }
 
@@ -151,7 +153,7 @@ async function stepCommit($: Engine, shown: Commit, step: 1 | -1) {
   if (index === -1) return
   const target = list.commits[index + step]
   if (target === undefined) {
-    const end = step === 1 ? `Starší commit v seznamu není (má ${countOf(list.commits.length, COMMITS)}).` : 'Novější commit ve větvi není.'
+    const end = step === 1 ? `No older commit in the list (it has ${countOf(list.commits.length, COMMITS)}).` : 'No newer commit on the branch.'
     return toast($, end)
   }
   await pickCommit($, target)
@@ -184,7 +186,7 @@ function drawCommitList($: Engine, { Box, Text, Button }: Kit, list: Extract<Com
           Text({ dimColor: true, children: [` · ${countOf(list.commits.length, COMMITS)}`] }),
         ],
       }),
-      Text({ dimColor: true, children: ['↑↓ nebo Tab výběr · Enter, číslice nebo klik otevře · Esc zavře panel'] }),
+      Text({ dimColor: true, children: ['↑↓ or Tab select · Enter, a digit or a click opens · Esc closes the pane'] }),
     ],
   })
   return Box({
@@ -217,7 +219,7 @@ function drawCommitList($: Engine, { Box, Text, Button }: Kit, list: Extract<Com
 /** The picked commit above its diff: hash and subject, then author, date and what it is compared with. */
 function commitHeading({ Box, Text }: Kit, commit: Commit) {
   const comparedWith =
-    commit.parents.length === 0 ? ' · první commit, proti prázdnému stromu' : commit.parents.length > 1 ? ' · merge, proti prvnímu rodiči' : ''
+    commit.parents.length === 0 ? ' · first commit, against the empty tree' : commit.parents.length > 1 ? ' · merge, against its first parent' : ''
   return Box({
     flexDirection: 'column',
     children: [
