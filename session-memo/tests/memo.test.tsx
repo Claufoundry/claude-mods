@@ -12,7 +12,7 @@ const MEMO_PANE = {
   component: 'Pane',
   requestId: 'memo',
   props: {
-    title: 'Poznámky',
+    title: 'Notes',
     isFocused: true,
     bodyColumns: 60,
     placement: 'dock',
@@ -28,18 +28,18 @@ test('/memo adds, lists and clears notes', async ($, on) => {
   mock.clock(on, { now: Date.UTC(2026, 11, 5, 9, 0) })
 
   const first = await $.command.run({ ...TYPED_COMMAND, args: 'Ověřit import Fio' })
-  expect(first.text).toBe('Poznámka přidána (celkem 1)')
+  expect(first.text).toBe('Note added (1 in all)')
   const second = await $.command.run({ ...TYPED_COMMAND, args: '  Zkontrolovat deploy  ' })
-  expect(second.text).toBe('Poznámka přidána (celkem 2)')
+  expect(second.text).toBe('Note added (2 in all)')
 
   const list = await $.command.run({ ...TYPED_COMMAND, args: 'list' })
   expect(list.text).toContain('Ověřit import Fio')
   expect(list.text).toContain('Zkontrolovat deploy')
 
   const cleared = await $.command.run({ ...TYPED_COMMAND, args: 'clear' })
-  expect(cleared.text).toBe('Smazané poznámky: 2')
+  expect(cleared.text).toBe('Notes deleted: 2')
   const empty = await $.command.run({ ...TYPED_COMMAND, args: 'list' })
-  expect(empty.text).toBe('Zatím žádné poznámky.')
+  expect(empty.text).toBe('No notes yet.')
 })
 
 test('the pane adds a note from its field and Smazat removes it', async ($, on) => {
@@ -53,7 +53,7 @@ test('the pane adds a note from its field and Smazat removes it', async ($, on) 
     expect(await ui.find({ type: 'Markdown', text: /Opravit README/ })).toBeDefined()
 
     await ui.press({ key: 'delete-0' })
-    expect(await ui.find({ type: 'Text', text: /Zatím žádné poznámky/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /No notes yet/ })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -79,7 +79,7 @@ test('sending a note submits it to Claude and removes it', async ($, on) => {
   await ui.unmount()
 })
 
-test('Kopírovat puts the note text on the clipboard', async ($, on) => {
+test('Copy puts the note text on the clipboard', async ($, on) => {
   mock.store(on)
   on('session.id', () => ({ value: 'test-session' }))
   mock.clock(on)
@@ -97,7 +97,7 @@ test('Kopírovat puts the note text on the clipboard', async ($, on) => {
   await ui.unmount()
 })
 
-test('Upravit edits a multi-line note in place and Zrušit keeps it', async ($, on) => {
+test('Edit edits a multi-line note in place and Cancel keeps it', async ($, on) => {
   mock.store(on)
   on('session.id', () => ({ value: 'test-session' }))
   mock.clock(on)
@@ -129,7 +129,7 @@ test('the editor is as tall as the note wrapped to the pane, at most the pane wi
   on('session.id', () => ({ value: 'test-session' }))
   mock.clock(on)
   on('ui.focus', () => ({}))
-  // 69 columns a line: three rows each in the docked field (60 - 2 padding - 28 hint = 30 columns).
+  // 69 columns a line: three rows each in the docked field (60 - 2 padding - 26 hint = 32 columns).
   const longLine = Array(10).fill('dlouhé').join(' ')
   const threeLongLines = [longLine, longLine, longLine].join('\n')
   const fortyLines = Array.from({ length: 40 }, (_, index) => 'řádek ' + index).join('\n')
@@ -226,7 +226,7 @@ async function addSelectionFromPane(
 test('a selection of whole lines keeps the reply markdown', async ($, on) => {
   const added = await addSelectionFromPane($, on, '• Krok 1: spusť task ci\n• Krok 2: hotovo')
   expect(added.noteText).toBe('- **Krok 1:** spusť `task ci`\n- Krok 2: hotovo')
-  expect(added.toasts).toEqual(['Přidáno do poznámek'])
+  expect(added.toasts).toEqual(['Added to the notes'])
 })
 
 test('a selection inside a code block keeps the block', async ($, on) => {
@@ -237,13 +237,13 @@ test('a selection inside a code block keeps the block', async ($, on) => {
 test('a selection of part of a line is kept as plain text', async ($, on) => {
   const added = await addSelectionFromPane($, on, 'spusť task')
   expect(added.noteText).toBe('spusť task')
-  expect(added.toasts).toEqual(['Přidáno do poznámek (bez formátování)'])
+  expect(added.toasts).toEqual(['Added to the notes (without formatting)'])
 })
 
 test('with nothing selected no note is added', async ($, on) => {
   const added = await addSelectionFromPane($, on, undefined)
   expect(added.noteText).toBeUndefined()
-  expect(added.toasts).toEqual(['Nic není označené. Označte text v konverzaci myší.'])
+  expect(added.toasts).toEqual(['Nothing is selected. Select text in the conversation with the mouse.'])
 })
 
 const SESSION_ID = '5ec59ad3-cd7d-4948-a653-a084091206fd'
@@ -285,20 +285,20 @@ async function saveWithFiles($: Engine, on: On, existingFiles: Record<string, st
 
 test('/memo save names the file <date>-<session title>.md, headed by the title', async ($, on) => {
   const saved = await saveWithFiles($, on, {})
-  expect(saved.savedText).toBe('Uloženo: ' + PATH_WITHOUT_ID)
+  expect(saved.savedText).toBe('Saved: ' + PATH_WITHOUT_ID)
   expect(saved.writtenPaths).toEqual([PATH_WITHOUT_ID])
-  expect(saved.files[PATH_WITHOUT_ID]).toStartWith('# Poznámky k session\n\n- Datum: 2026-12-05\n')
+  expect(saved.files[PATH_WITHOUT_ID]).toStartWith('# Poznámky k session\n\n- Date: 2026-12-05\n')
   expect(saved.files[PATH_WITHOUT_ID]).toContain('Ověřit **import**')
 })
 
 test('/memo save overwrites the same session export of that name', async ($, on) => {
-  const ownExport = '# Poznámky k session\n\n- Datum: 2026-12-05\n- Session: ' + SESSION_ID + '\n'
+  const ownExport = '# Poznámky k session\n\n- Date: 2026-12-05\n- Session: ' + SESSION_ID + '\n'
   const saved = await saveWithFiles($, on, { [PATH_WITHOUT_ID]: ownExport })
   expect(saved.writtenPaths).toEqual([PATH_WITHOUT_ID])
 })
 
 test('/memo save adds the session id when another session took the name', async ($, on) => {
-  const otherExport = '# Poznámky k session\n\n- Datum: 2026-12-05\n- Session: 11111111-other\n'
+  const otherExport = '# Poznámky k session\n\n- Date: 2026-12-05\n- Session: 11111111-other\n'
   const saved = await saveWithFiles($, on, { [PATH_WITHOUT_ID]: otherExport })
   expect(saved.writtenPaths).toEqual([PATH_WITH_ID])
   expect(saved.files[PATH_WITHOUT_ID]).toBe(otherExport)
@@ -346,18 +346,18 @@ function recordPaneOpens(on: On) {
 }
 const FULL_PANE = { ...MEMO_PANE, surface: 'terminal', props: { ...MEMO_PANE.props, placement: 'full' } } as const
 
-test('Celá obrazovka opens the pane full without closeOnEscape, Zmenšit brings it back', async ($, on) => {
+test('Full screen opens the pane full without closeOnEscape, Exit full screen brings it back', async ($, on) => {
   mock.store(on)
   on('session.id', () => ({ value: 'test-session' }))
   const opens = recordPaneOpens(on)
 
   const docked = await $.ui.mount({ ...MEMO_PANE, surface: 'terminal' })
-  expect((await docked.find({ type: 'Button', key: 'toggle-full' }))?.props.label).toBe('Celá obrazovka')
+  expect((await docked.find({ type: 'Button', key: 'toggle-full' }))?.props.label).toBe('Full screen')
   await docked.press({ key: 'toggle-full' })
   await docked.unmount()
 
   const full = await $.ui.mount(FULL_PANE)
-  expect((await full.find({ type: 'Button', key: 'toggle-full' }))?.props.label).toBe('Zmenšit')
+  expect((await full.find({ type: 'Button', key: 'toggle-full' }))?.props.label).toBe('Exit full screen')
   await full.press({ key: 'toggle-full' })
   await full.unmount()
 

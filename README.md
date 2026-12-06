@@ -1,7 +1,7 @@
 # claude-mods
 
-Claude Code mods (plugins with a hooks module) with Czech labels. Each is a fork of a published mod
-and keeps its license.
+Claude Code mods (plugins with a hooks module). Each is a fork of a published mod and keeps its
+license.
 
 | Mod | What it does |
 | :- | :- |

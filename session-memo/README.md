@@ -1,30 +1,30 @@
-# session-memo (Czech labels)
+# session-memo
 
 A per-session notepad for Claude Code: notes you write here are never sent to Claude, so you can keep
 track of parallel work without starting a turn. Fork of
-[Akagamisora/session-memo](https://github.com/Akagamisora/session-memo) 0.2.0 (MIT) with Czech labels.
+[Akagamisora/session-memo](https://github.com/Akagamisora/session-memo) 0.2.0 (MIT).
 
 | Command | What it does |
 | :- | :- |
 | `/memo` | Opens the pane: type a note and press Enter; ctrl+j (or shift+Enter) starts a new line |
 | **Alt+M** | Opens the pane, or closes it when it is open |
-| `Celá obrazovka` button | Puts the pane over the whole window; `Zmenšit` or Escape brings it back beside the conversation, and Escape there closes it |
+| `Full screen` button | Puts the pane over the whole window; `Exit full screen` or Escape brings it back beside the conversation, and Escape there closes it |
 | `/memo <text>` | Adds a note without opening the pane |
 | `/memo list` | Lists the notes |
 | `/memo save` | Writes the notes to `~/claude-memos/<date>-<session title>.md`, headed by the session title (the `/rename` one, else the generated one, read from the transcript's end); the session id's first 8 characters are added when another session's export has that name, or the session has no title |
 | `/memo clear` | Deletes every note of this session |
 
-Notes are drawn as markdown, as Claude's replies are. **Alt+C** (or the pane's `Vložit výběr` button)
+Notes are drawn as markdown, as Claude's replies are. **Alt+C** (or the pane's `Add selection` button)
 adds the text selected with the mouse in the conversation as a note; fullscreen mode only. When the
 selection covers whole lines of one of the last 60 messages' replies, the note keeps that reply's
 markdown (bold, code, lists, a code block reopened around the lines); otherwise the plain text.
 
 In the pane, each note shows its text with its time and buttons below:
 
-- `Poslat` sends it to Claude as your own prompt (it waits while Claude is working) and removes it.
-- `Kopírovat` puts its text on the clipboard.
-- `Upravit` turns it into a multi-line field: Enter saves, `Zrušit` keeps the note as it was.
-- `Smazat` deletes it.
+- `Send` sends it to Claude as your own prompt (it waits while Claude is working) and removes it.
+- `Copy` puts its text on the clipboard.
+- `Edit` turns it into a multi-line field: Enter saves, `Cancel` keeps the note as it was.
+- `Delete` deletes it.
 
 The mod draws no status row of its own: `~/.claude/statusline-command.sh` reads the array under
 `notes:<session id>` in `~/.claude/plugins/store/session-memo_my-mods-*.json` and shows its count.

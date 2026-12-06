@@ -1,6 +1,6 @@
 {
   "name": "my-mods",
-  "description": "Claude Code mods with Czech labels: session-memo and subdiff",
+  "description": "Claude Code mods: session-memo and subdiff",
   "owner": {
     "name": "MartkCz"
   },

@@ -1,7 +1,9 @@
 {
   "name": "session-memo",
   "version": "0.1.0",
-  "description": "Per-session notepad with Czech labels: /memo opens a pane for notes Claude never reads (fork of Akagamisora/session-memo)",
-  "author": { "name": "MartkCz" },
+  "description": "Per-session notepad: /memo opens a pane for notes Claude never reads (fork of Akagamisora/session-memo)",
+  "author": {
+    "name": "MartkCz"
+  },
   "license": "MIT"
 }

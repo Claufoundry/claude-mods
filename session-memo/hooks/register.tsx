@@ -11,8 +11,8 @@ const PANE_PADDING_COLUMNS = 1
 const EXPORT_FOLDER = '/claude-memos/'
 // Multi-line fields: Enter saves, a new line is typed as in the prompt box (ctrl+j, shift+Enter, \ Enter).
 const NEW_NOTE_ROWS = 3
-const EDITOR_SUBMIT_LABEL = 'uložit'
-// While focused, the terminal draws " ⏎ uložit · \⏎ new line" beside the field and narrows the
+const EDITOR_SUBMIT_LABEL = 'save'
+// While focused, the terminal draws " ⏎ save · \⏎ new line" beside the field and narrows the
 // field by it; no prop hides it. Counted with "shift+⏎", the wider form some terminals get.
 const EDITOR_HINT_COLUMNS = (' ⏎ ' + EDITOR_SUBMIT_LABEL + ' · shift+⏎ new line').length
 // The separator above the edited note and its time row below it.
@@ -186,7 +186,7 @@ async function replaceNoteText($: EngineInterface, note: Note, text: string): Pr
 
 async function copyNoteText($: EngineInterface, note: Note, surface: RenderSurface): Promise<void> {
   const copied = await $.ui.copy({ text: note.text, surface })
-  $.ui.toast(copied.isCopied ? 'Zkopírováno do schránky' : 'Kopírování se nepovedlo: ' + copied.reason)
+  $.ui.toast(copied.isCopied ? 'Copied to the clipboard' : 'Copying failed: ' + copied.reason)
 }
 
 // The selection comes as plain rendered text; the newest assistant reply that holds it as whole
@@ -195,7 +195,7 @@ async function addSelectionAsNote($: EngineInterface): Promise<void> {
   const selection = await $.ui.selection()
   const selectedText = normalizeLineEndings(selection?.text ?? '').trim()
   if (!selectedText) {
-    $.ui.toast('Nic není označené. Označte text v konverzaci myší.')
+    $.ui.toast('Nothing is selected. Select text in the conversation with the mouse.')
     return
   }
   const recentMessages = await $.session.messages({ last: SELECTION_SOURCE_MESSAGES })
@@ -208,7 +208,7 @@ async function addSelectionAsNote($: EngineInterface): Promise<void> {
     if (markdown) break
   }
   await addNote($, markdown ?? selectedText)
-  $.ui.toast(markdown ? 'Přidáno do poznámek' : 'Přidáno do poznámek (bez formátování)')
+  $.ui.toast(markdown ? 'Added to the notes' : 'Added to the notes (without formatting)')
 }
 
 // Sends the note to Claude as the person's own prompt. submit waits until the session is idle,
@@ -220,7 +220,7 @@ async function sendNoteToClaude($: EngineInterface, note: Note): Promise<void> {
   const submitted = await $.prompt.submit({ text: note.text, asUser: true })
   notesBeingSent = notesBeingSent.filter(one => one !== note)
   if (submitted.drop !== undefined) {
-    $.ui.toast('Poznámku se nepodařilo poslat: ' + submitted.drop)
+    $.ui.toast('The note could not be sent: ' + submitted.drop)
     $.ui.invalidate('ui.render')
     return
   }
@@ -294,10 +294,10 @@ async function exportNotesToFile($: EngineInterface): Promise<string> {
   const lines = notes.map(note => '- ' + formatTime(note.at) + ' ' + note.text)
   await $.fs.write(
     exportPath,
-    '# ' + (sessionTitle ?? 'Poznámky') + '\n\n' +
-      '- Datum: ' + formatDate(now) + '\n' +
+    '# ' + (sessionTitle ?? 'Notes') + '\n\n' +
+      '- Date: ' + formatDate(now) + '\n' +
       '- Session: ' + sessionId + '\n' +
-      '- Složka: ' + workingDirectory + '\n\n' +
+      '- Folder: ' + workingDirectory + '\n\n' +
       lines.join('\n') + '\n',
   )
   return exportPath
@@ -310,7 +310,7 @@ async function openMemoPane($: EngineInterface, placement?: 'full'): Promise<boo
   wasDrawnFull = false
   const opened = await $.ui.open({
     id: PANE,
-    title: 'Poznámky',
+    title: 'Notes',
     focus: true,
     columns: PANE_COLUMNS,
     ...(placement ? { placement } : { closeOnEscape: true }),
@@ -323,7 +323,7 @@ async function openMemoPane($: EngineInterface, placement?: 'full'): Promise<boo
 function restoreCloseOnEscape($: EngineInterface): void {
   isFullSeatRequested = false
   wasDrawnFull = false
-  $.ui.open({ id: PANE, title: 'Poznámky', columns: PANE_COLUMNS, closeOnEscape: true }).catch(() => undefined)
+  $.ui.open({ id: PANE, title: 'Notes', columns: PANE_COLUMNS, closeOnEscape: true }).catch(() => undefined)
 }
 
 // The engine's list of open panes, not a module variable, so a reload does not lose track.
@@ -333,7 +333,7 @@ async function toggleMemoPane($: EngineInterface): Promise<void> {
     await $.ui.close({ id: PANE })
     return
   }
-  if (!(await openMemoPane($))) $.ui.toast('Panel se teď nevejde, poznámky vypíše /memo list.')
+  if (!(await openMemoPane($))) $.ui.toast('The pane does not fit now; /memo list prints the notes.')
 }
 
 // Deletes other sessions' notes whose newest note is older than NOTES_KEPT_DAYS. Runs at each
@@ -353,7 +353,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'memo',
-      description: 'Poznámky k této session, Claude je nečte. /memo <text> přidá poznámku rovnou',
+      description: 'Notes for this session that Claude never reads; /memo <text> adds one at once',
       argumentHint: '[text | list | save | clear]',
       immediate: true,
     })
@@ -370,14 +370,14 @@ export const register: Register = on => {
   // so it is taken at once and the note is added after.
   on('ui.key', { key: ADD_SELECTION_KEY, meta: true }, ($, e, next) => {
     if (e.key !== ADD_SELECTION_KEY || !e.meta || e.ctrl || e.shift) return next(e)
-    void addSelectionAsNote($).catch(error => $.ui.toast('Výběr se nepodařilo vložit: ' + String(error)))
+    void addSelectionAsNote($).catch(error => $.ui.toast('The selection could not be added: ' + String(error)))
     return {}
   })
 
   // Alt+M opens the pane, or closes it when it is open.
   on('ui.key', { key: TOGGLE_PANE_KEY, meta: true }, ($, e, next) => {
     if (e.key !== TOGGLE_PANE_KEY || !e.meta || e.ctrl || e.shift) return next(e)
-    void toggleMemoPane($).catch(error => $.ui.toast('Panel se nepodařilo otevřít: ' + String(error)))
+    void toggleMemoPane($).catch(error => $.ui.toast('The pane could not be opened: ' + String(error)))
     return {}
   })
 
@@ -386,21 +386,21 @@ export const register: Register = on => {
     await loadNotes($)
 
     if (argument === 'list') {
-      if (notes.length === 0) return { text: 'Zatím žádné poznámky.' }
+      if (notes.length === 0) return { text: 'No notes yet.' }
       return { text: formatNoteList() }
     }
     if (argument === 'save') {
-      if (notes.length === 0) return { text: 'Není co uložit.' }
-      return { text: 'Uloženo: ' + (await exportNotesToFile($)) }
+      if (notes.length === 0) return { text: 'Nothing to save.' }
+      return { text: 'Saved: ' + (await exportNotesToFile($)) }
     }
     if (argument === 'clear') {
       const removedCount = notes.length
       await clearNotes($)
-      return { text: 'Smazané poznámky: ' + removedCount }
+      return { text: 'Notes deleted: ' + removedCount }
     }
     if (argument) {
       await addNote($, argument)
-      return { text: 'Poznámka přidána (celkem ' + notes.length + ')' }
+      return { text: 'Note added (' + notes.length + ' in all)' }
     }
 
     const isPlaced = await openMemoPane($)
@@ -408,7 +408,7 @@ export const register: Register = on => {
     // Without room for the pane, answer with the list as text.
     return {
       text: notes.length === 0
-        ? 'Zatím žádné poznámky. Přidáte je příkazem /memo <text>.'
+        ? 'No notes yet. Add one with /memo <text>.'
         : formatNoteList(),
     }
   })
@@ -426,7 +426,7 @@ export const register: Register = on => {
       <Box flexDirection="column" paddingX={PANE_PADDING_COLUMNS}>
         <Input
           key="new"
-          placeholder="Poznámka..."
+          placeholder="Note..."
           value=""
           submitLabel=""
           rows={NEW_NOTE_ROWS}
@@ -435,7 +435,7 @@ export const register: Register = on => {
             if (value.trim()) await addNote($, value.trim())
           }}
         />
-        {notes.length === 0 && <Text dimColor>Zatím žádné poznámky.</Text>}
+        {notes.length === 0 && <Text dimColor>No notes yet.</Text>}
         {notes.map((note, index) => (
           // A line above each note, then its text (or its editor), then its time and actions.
           <Box flexDirection="column">
@@ -453,7 +453,7 @@ export const register: Register = on => {
                 />
                 <Box flexDirection="row" columnGap={2}>
                   <Text dimColor>{formatTime(note.at)}</Text>
-                  <Button key={'cancel-' + index} label="Zrušit" onPress={() => cancelEditing($)} />
+                  <Button key={'cancel-' + index} label="Cancel" onPress={() => cancelEditing($)} />
                 </Box>
               </Box>
             ) : (
@@ -463,11 +463,11 @@ export const register: Register = on => {
                 <Box flexDirection="row" columnGap={2}>
                   <Text dimColor>{formatTime(note.at)}</Text>
                   {notesBeingSent.includes(note) ? (
-                    <Text dimColor>čeká na odeslání</Text>
+                    <Text dimColor>waiting to send</Text>
                   ) : (
                     <Button
                       key={'send-' + index}
-                      label="Poslat"
+                      label="Send"
                       onPress={() => {
                         // Resolves only when the turn starts, so the handler does not wait for it.
                         void sendNoteToClaude($, note)
@@ -476,33 +476,33 @@ export const register: Register = on => {
                   )}
                   <Button
                     key={'copy-' + index}
-                    label="Kopírovat"
+                    label="Copy"
                     onPress={press => copyNoteText($, note, press.surface)}
                   />
-                  <Button key={'edit-' + index} label="Upravit" onPress={() => startEditing($, note)} />
-                  <Button key={'delete-' + index} label="Smazat" onPress={() => removeNoteAt($, index)} />
+                  <Button key={'edit-' + index} label="Edit" onPress={() => startEditing($, note)} />
+                  <Button key={'delete-' + index} label="Delete" onPress={() => removeNoteAt($, index)} />
                 </Box>
               </Box>
             )}
           </Box>
         ))}
         <Box flexDirection="row" columnGap={2} marginTop={1}>
-          <Button key="add-selection" label="Vložit výběr (Alt+C)" onPress={() => addSelectionAsNote($)} />
+          <Button key="add-selection" label="Add selection (Alt+C)" onPress={() => addSelectionAsNote($)} />
           {notes.length > 0 && (
             <Button
               key="save"
-              label="Uložit do souboru"
+              label="Save to file"
               onPress={async () => {
-                $.ui.toast('Poznámky uloženy: ' + (await exportNotesToFile($)))
+                $.ui.toast('Notes saved: ' + (await exportNotesToFile($)))
               }}
             />
           )}
-          {notes.length > 0 && <Button key="clear" label="Smazat vše" onPress={() => clearNotes($)} />}
+          {notes.length > 0 && <Button key="clear" label="Delete all" onPress={() => clearNotes($)} />}
           {/* No shortcut: the terminal grants the full seat only to a press, a typed command or
               a prompt, and an open from a ui.key hook gets the focus but not the seat. */}
           <Button
             key="toggle-full"
-            label={isFull ? 'Zmenšit' : 'Celá obrazovka'}
+            label={isFull ? 'Exit full screen' : 'Full screen'}
             onPress={() => openMemoPane($, isFull ? undefined : 'full')}
           />
         </Box>

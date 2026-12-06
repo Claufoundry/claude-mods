@@ -43,7 +43,7 @@ of this machine. Test fixtures use neutral ones (`/home/ada`, `/work/shop`, auth
 
 ## Conventions
 
-- Code, comments and docs in English; the labels a person reads in Czech.
+- Everything in English: code, comments, docs and the labels a person reads.
 - Each mod is a fork: keep its upstream license file(s) and the fork note at the top of its hooks
   module and README.
 - Change a mod's README with its code: commands, keys and what it runs.
