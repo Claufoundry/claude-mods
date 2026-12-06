@@ -12,8 +12,9 @@ const EXPORT_FOLDER = '/claude-memos/'
 // Multi-line fields: Enter saves, a new line is typed as in the prompt box (ctrl+j, shift+Enter, \ Enter).
 const NEW_NOTE_ROWS = 3
 const EDITOR_SUBMIT_LABEL = 'uložit'
-// While focused, the terminal draws "⏎ uložit · \⏎ new line" beside the field, which narrows it.
-const EDITOR_HINT_COLUMNS = ('⏎ ' + EDITOR_SUBMIT_LABEL + ' · \\⏎ new line').length + 2
+// While focused, the terminal draws " ⏎ uložit · \⏎ new line" beside the field and narrows the
+// field by it; no prop hides it. Counted with "shift+⏎", the wider form some terminals get.
+const EDITOR_HINT_COLUMNS = (' ⏎ ' + EDITOR_SUBMIT_LABEL + ' · shift+⏎ new line').length
 // The separator above the edited note and its time row below it.
 const EDITOR_FRAME_ROWS = 2
 // Alt+C adds the text selected with the mouse as a note.

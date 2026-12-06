@@ -129,7 +129,7 @@ test('the editor is as tall as the note wrapped to the pane, at most the pane wi
   on('session.id', () => ({ value: 'test-session' }))
   mock.clock(on)
   on('ui.focus', () => ({}))
-  // 69 columns a line: two rows each in the docked field (60 - 2 padding - 24 hint = 34 columns).
+  // 69 columns a line: three rows each in the docked field (60 - 2 padding - 28 hint = 30 columns).
   const longLine = Array(10).fill('dlouhé').join(' ')
   const threeLongLines = [longLine, longLine, longLine].join('\n')
   const fortyLines = Array.from({ length: 40 }, (_, index) => 'řádek ' + index).join('\n')
@@ -140,7 +140,7 @@ test('the editor is as tall as the note wrapped to the pane, at most the pane wi
   await docked.input({ key: 'new', text: threeLongLines })
   await docked.input({ key: 'new', text: fortyLines })
   await docked.press({ key: 'edit-0' })
-  expect(await editorRows(docked, /dlouhé/)).toBe(7)
+  expect(await editorRows(docked, /dlouhé/)).toBe(10)
   await docked.press({ key: 'cancel-0' })
   await docked.press({ key: 'edit-1' })
   // The pane shows 20 rows, less the separator and the time row.
