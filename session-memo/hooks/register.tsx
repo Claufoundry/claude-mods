@@ -10,6 +10,7 @@ const PANE_COLUMNS = 80
 const PANE_PADDING_COLUMNS = 1
 const EXPORT_FOLDER = '/claude-memos/'
 // Multi-line fields: Enter saves, a new line is typed as in the prompt box (ctrl+j, shift+Enter, \ Enter).
+const NEW_NOTE_KEY = 'new'
 const NEW_NOTE_ROWS = 3
 const EDITOR_SUBMIT_LABEL = 'save'
 // While focused, the terminal draws " ⏎ save · \⏎ new line" beside the field and narrows the
@@ -48,6 +49,11 @@ let editorSequence = 0
 // shows the pane back beside the conversation, it is opened again with closeOnEscape.
 let isFullSeatRequested = false
 let wasDrawnFull = false
+// The first row the pane's window shows, 0 at the top, where the new note field is.
+let paneScrollOffset = 0
+// An open by /memo, Alt+M or a button asks for the cursor in the new note field; the person's
+// scrolling ends that ask, so it never outlives the open into a later click.
+let isNewNoteFocusRequested = false
 
 const padTwoDigits = (value: number) => String(value).padStart(2, '0')
 const formatTime = (milliseconds: number) => {
@@ -308,6 +314,7 @@ async function exportNotesToFile($: EngineInterface): Promise<string> {
 async function openMemoPane($: EngineInterface, placement?: 'full'): Promise<boolean> {
   isFullSeatRequested = placement === 'full'
   wasDrawnFull = false
+  isNewNoteFocusRequested = true
   const opened = await $.ui.open({
     id: PANE,
     title: 'Notes',
@@ -413,8 +420,30 @@ export const register: Register = on => {
     }
   })
 
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const result = await next(e)
+    if (!result.deny) paneScrollOffset = e.offset
+    if (e.origin.kind === 'person') isNewNoteFocusRequested = false
+    return result
+  })
+
+  // A click on a pane that does not hold the keyboard hands it the keyboard, the autoFocus field
+  // takes the cursor, and the engine scrolls the window up to that field. Scrolled down, the
+  // cursor stays off it, so a click to select text keeps its place; Tab still reaches the field.
+  on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const isAutoFocusOfNewNote = e.origin.kind === 'plugin' && e.element === NEW_NOTE_KEY
+    if (!isAutoFocusOfNewNote) return next(e)
+    if (!isNewNoteFocusRequested && paneScrollOffset > 0) return {}
+    isNewNoteFocusRequested = false
+    const result = await next(e)
+    // The engine brought the field, the tree's first rows, into view without a ui.scroll.
+    if (!result.deny) paneScrollOffset = 0
+    return result
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input, Markdown } = $.ui.resolve(e)
+    paneScrollOffset = e.props.scroll.offset
     await loadNotes($)
     const separatorLine = '─'.repeat(Math.max(1, e.props.bodyColumns - 2 * PANE_PADDING_COLUMNS))
     const isFull = e.props.placement === 'full'
@@ -425,7 +454,7 @@ export const register: Register = on => {
       // Padded like the frame's own title row, which starts one column in.
       <Box flexDirection="column" paddingX={PANE_PADDING_COLUMNS}>
         <Input
-          key="new"
+          key={NEW_NOTE_KEY}
           placeholder="Note..."
           value=""
           submitLabel=""

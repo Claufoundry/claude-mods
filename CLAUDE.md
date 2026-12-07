@@ -35,8 +35,10 @@ of this machine. Test fixtures use neutral ones (`/home/ada`, `/work/shop`, auth
   `props.hotkey`; the found `.text` is the label alone.
 - In a pane the arrows walk the Buttons only while the content fits it; otherwise they scroll. A Button
   drawn `autoFocus` holds the focus ring from the start.
-- `$.ui.focus` does not reach a test's `ui.focus` mock: keep the call behind a `.catch` and assert
-  nothing on it.
+- An `autoFocus` element takes the ring each time its pane takes the keyboard, a click included
+  (`ui.focus`, origin `plugin`), and the terminal scrolls the window to it with no `ui.scroll`.
+- A test's `ui.focus` hook hears a mod's elements only under `{ plugin: '*' }`; a test's stand-in for a
+  `$` call answers `{ value }`.
 - The full seat (`placement: 'full'`) is granted to a press, a typed command or a prompt, not to an
   open from a `ui.key` hook. With `closeOnEscape`, Escape closes a full pane; without it, Escape only
   leaves the seat.

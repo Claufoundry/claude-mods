@@ -26,6 +26,10 @@ In the pane, each note shows its text with its time and buttons below:
 - `Edit` turns it into a multi-line field: Enter saves, `Cancel` keeps the note as it was.
 - `Delete` deletes it.
 
+Opening the pane puts the cursor in the new note field at its top, as does a click on the pane while
+it is scrolled to the top. Scrolled down, a click (to select text, say) leaves the pane where it is and
+the cursor out of the field; Tab reaches it.
+
 The mod draws no status row of its own: `~/.claude/statusline-command.sh` reads the array under
 `notes:<session id>` in `~/.claude/plugins/store/session-memo_my-mods-*.json` and shows its count.
 

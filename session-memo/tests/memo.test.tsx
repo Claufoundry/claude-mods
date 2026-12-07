@@ -153,6 +153,66 @@ test('the editor is as tall as the note wrapped to the pane, at most the pane wi
   await wide.unmount()
 })
 
+// A click on a pane without the keyboard hands it the keyboard; the field's autoFocus would then
+// scroll a pane scrolled down back up to the field.
+test('the new note field takes the cursor on its own only while the pane is scrolled to the top', async ($, on) => {
+  mock.store(on)
+  on('session.id', () => ({ value: 'test-session' }))
+  mock.clock(on)
+  recordPaneOpens(on)
+  on('ui.scroll', () => ({}))
+  const focusedElements: (string | undefined)[] = []
+  on('ui.focus', { plugin: '*' }, (_, e) => {
+    focusedElements.push(e.element)
+    return {}
+  })
+  const autoFocusOfNewNote = {
+    component: 'Pane',
+    requestId: 'memo',
+    plugin: 'session-memo',
+    element: 'new',
+    origin: { kind: 'plugin', name: 'session-memo' },
+  } as const
+  const personScrollingDown = {
+    component: 'Pane',
+    requestId: 'memo',
+    offset: 12,
+    by: 12,
+    bodyRows: 20,
+    contentRows: 40,
+    origin: { kind: 'person' },
+  } as const
+  const withoutKeyboard = { ...MEMO_PANE.props, isFocused: false }
+
+  const atTop = await $.ui.mount({ ...MEMO_PANE, surface: 'terminal', props: withoutKeyboard })
+  await $.ui.focus(autoFocusOfNewNote)
+  expect(focusedElements).toEqual(['new'])
+  await atTop.unmount()
+
+  const scrolledDown = await $.ui.mount({
+    ...MEMO_PANE,
+    surface: 'terminal',
+    props: { ...withoutKeyboard, scroll: { offset: 12, bodyRows: 20 } },
+  })
+  await $.ui.focus(autoFocusOfNewNote)
+  expect(focusedElements).toEqual(['new'])
+  // Tab onto the field is the person's own move: it goes there.
+  await $.ui.focus({ ...autoFocusOfNewNote, origin: { kind: 'person' } })
+  expect(focusedElements).toEqual(['new', 'new'])
+
+  // /memo asks for the cursor in the field, scrolled or not.
+  await $.command.run({ ...TYPED_COMMAND, args: '' })
+  await $.ui.focus(autoFocusOfNewNote)
+  expect(focusedElements).toEqual(['new', 'new', 'new'])
+
+  // An ask the field never took ends with the person's scrolling.
+  await $.command.run({ ...TYPED_COMMAND, args: '' })
+  await $.ui.scroll(personScrollingDown)
+  await $.ui.focus(autoFocusOfNewNote)
+  expect(focusedElements).toEqual(['new', 'new', 'new'])
+  await scrolledDown.unmount()
+})
+
 // ~/.claude/statusline-command.sh counts the array stored under notes:<session id>.
 test('notes are stored under notes:<session id>, removed at zero', async ($, on) => {
   const storedValues = new Map<string, unknown>()
