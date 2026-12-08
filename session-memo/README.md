@@ -9,6 +9,7 @@ track of parallel work without starting a turn. Fork of
 | `/memo` | Opens the pane: type a note and press Enter; ctrl+j (or shift+Enter) starts a new line |
 | **Alt+M** | Opens the pane, or closes it when it is open |
 | `Full screen` button | Puts the pane over the whole window; `Exit full screen` or Escape brings it back beside the conversation, and Escape there closes it |
+| **Alt+L** | Adds the list selected in the conversation as a checklist; over a selection in a note of the pane, even a part of it, makes that whole note a checklist (also the pane's `Add as checklist` button) |
 | `/memo <text>` | Adds a note without opening the pane |
 | `/memo list` | Lists the notes |
 | `/memo save` | Writes the notes to `~/claude-memos/<date>-<session title>.md`, headed by the session title (the `/rename` one, else the generated one, read from the transcript's end); the session id's first 8 characters are added when another session's export has that name, or the session has no title |
@@ -18,6 +19,17 @@ Notes are drawn as markdown, as Claude's replies are. **Alt+C** (or the pane's `
 adds the text selected with the mouse in the conversation as a note; fullscreen mode only. When the
 selection covers whole lines of one of the last 60 messages' replies, the note keeps that reply's
 markdown (bold, code, lists, a code block reopened around the lines); otherwise the plain text.
+
+A checklist is a note whose lines are `- [ ] item` (or `- [x] item` when done), so copying, sending and
+saving keep it as markdown, and a note typed that way is one too. Alt+L makes one of the selected list:
+the lines before its first item, or else the line above the list in Claude's reply, become its bold
+heading, and each item (`-`, `*`, `•`, `1.`) an unchecked box, its number or mark dropped and a nested item
+indented under its parent (`  - [ ] item`); a line that is no item continues the one above it. Over a selection in the pane, the note it lies in becomes a
+checklist by the same rules, or with an item per line when it has no list items; the note it lies in is
+the newest whose text holds the selected letters and digits. In the pane the checkboxes stand in a column of their own: an item's wrapped lines start under its
+text and a nested item's checkbox under its parent's text. A press or Enter on an item's checkbox or
+text checks or unchecks it, a done item is struck through, the row under the note says `3/11 done`, and `Delete done` removes the
+checked items.
 
 In the pane, each note shows its text with its time and buttons below:
 

@@ -8,6 +8,9 @@ and writes.
 - `$.store` is the source of truth, under `notes:<session id>`: module variables start over on a reload.
   The owner's status line reads that key from the store file, so keep the key and the note shape
   `{ text, at }`.
+- A checklist is no shape of its own: a note whose lines are `- [ ] item` / `- [x] item` is drawn as
+  one, and its actions rewrite those lines (`CHECKLIST_LINE`). Indentation nests an item
+  (`nestingDepths`); the row puts the checkbox in its own column, as a Button holds only text.
 - The store holds at most 4 MiB: at each session start, other sessions' notes go once their newest
   note is 10 days old.
 - The pane opens with `closeOnEscape`, except in the full seat, where Escape only leaves the seat; the

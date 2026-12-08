@@ -1,6 +1,8 @@
 import type { On } from 'claude-code'
 import { expect, mock, test, type Engine, type Mounted } from 'claude-code/testing'
 
+import { inlineParts, nestingDepths, toChecklist } from '../hooks/register.js'
+
 const TYPED_COMMAND = {
   command: 'memo',
   origin: { kind: 'composer' },
@@ -445,4 +447,180 @@ test('after Escape leaves the full seat, Escape closes the pane again', async ($
     { placement: 'full', closeOnEscape: undefined, focus: true },
     { placement: undefined, closeOnEscape: true, focus: undefined },
   ])
+})
+
+test('a selected list becomes a checklist: the lines before its items head it, numbers and marks go', () => {
+  const openIssues = [
+    'Otevřených k rozhodnutí zbývá 3:',
+    ' - #3 Cena v den změny: opravu nejspíš přinesl',
+    '   commit z úterý.',
+    ' - #4 Překlad, který první poskytovatel odmítne.',
+    ' - #5 Čtyři dotazy čtou **mnohem víc** řádků (`indexy`).',
+  ]
+  expect(toChecklist(openIssues)).toBe(
+    [
+      '**Otevřených k rozhodnutí zbývá 3:**',
+      '',
+      '- [ ] #3 Cena v den změny: opravu nejspíš přinesl commit z úterý.',
+      '- [ ] #4 Překlad, který první poskytovatel odmítne.',
+      '- [ ] #5 Čtyři dotazy čtou **mnohem víc** řádků (`indexy`).',
+    ].join('\n'),
+  )
+  // A numbered list without a heading takes the line above it in the reply, a list item there none.
+  expect(toChecklist(['1. Přepsat náhled importu', '2) Nový parser CSV'], '## Co bych udělal:')).toBe(
+    '**Co bych udělal:**\n\n- [ ] Přepsat náhled importu\n- [ ] Nový parser CSV',
+  )
+  expect(toChecklist(['• hotovo', '- [x] už je'])).toBe('- [ ] hotovo\n- [x] už je')
+  expect(toChecklist(['Jen věta bez seznamu.'])).toBeUndefined()
+})
+
+test('nested items keep their level under their parent, a wrapped line continues the item above', () => {
+  const nestedList = [
+    '1. **Filtry chyb** v `monitoring.ts`: robot prochází',
+    '   filtrem.',
+    '   - Oprava: zahodit `SyntaxError` bez frames.',
+    '   - Do `ignoreErrors` přidat hlášku Firefoxu.',
+    '2. **`report()` posílá chybu jako holý objekt**.',
+  ]
+  expect(toChecklist(nestedList)).toBe(
+    [
+      '- [ ] **Filtry chyb** v `monitoring.ts`: robot prochází filtrem.',
+      '  - [ ] Oprava: zahodit `SyntaxError` bez frames.',
+      '  - [ ] Do `ignoreErrors` přidat hlášku Firefoxu.',
+      '- [ ] **`report()` posílá chybu jako holý objekt**.',
+    ].join('\n'),
+  )
+  // An item indented back past its parent returns to the level it lines up with.
+  expect(nestingDepths([0, 3, 6, 3, 0, 2])).toEqual([0, 1, 2, 1, 0, 1])
+  // A list that starts indented, or whose parent was deleted, starts at the top level.
+  expect(nestingDepths([2, 2, 0])).toEqual([0, 0, 0])
+})
+
+test('code within bold is drawn as code, without its backticks', () => {
+  expect(inlineParts('**`report()` posílá** chybu v `kit`')).toEqual([
+    { text: 'report()', isBold: true, isCode: true },
+    { text: ' posílá', isBold: true, isCode: false },
+    { text: ' chybu v ', isBold: false, isCode: false },
+    { text: 'kit', isBold: false, isCode: true },
+  ])
+})
+
+// A checklist row as it reads: its checkbox, a space, its text.
+async function checklistRow(ui: Mounted<'terminal', 'Pane'>, noteIndex: number, line: number): Promise<string | undefined> {
+  const checkbox = await ui.find({ type: 'Button', key: 'check-' + noteIndex + '-' + line })
+  const itemText = await ui.find({ type: 'Button', key: 'check-text-' + noteIndex + '-' + line })
+  return checkbox === undefined || itemText === undefined ? undefined : checkbox.text + ' ' + itemText.text
+}
+
+test('a press on an item text checks it as one on its checkbox does; a nested item checks alone', async ($, on) => {
+  mock.store(on)
+  on('session.id', () => ({ value: 'test-session' }))
+  mock.clock(on)
+
+  const ui = await $.ui.mount({ ...MEMO_PANE, surface: 'terminal' })
+  await ui.input({ key: 'new', text: '- [ ] rodič\n  - [ ] dítě' })
+  expect(await checklistRow(ui, 0, 0)).toBe('[ ] rodič')
+  expect(await checklistRow(ui, 0, 1)).toBe('[ ] dítě')
+
+  await ui.press({ key: 'check-text-0-1' })
+  expect(await checklistRow(ui, 0, 0)).toBe('[ ] rodič')
+  expect(await checklistRow(ui, 0, 1)).toBe('[x] dítě')
+  expect(await ui.find({ type: 'Text', text: '1/2 done' })).toBeDefined()
+
+  await ui.press({ key: 'check-0-1' })
+  expect(await checklistRow(ui, 0, 1)).toBe('[ ] dítě')
+  await ui.unmount()
+})
+
+const LIST_REPLY = ['Shrnutí výsledků.', '', 'Co bych udělal:', '', '1. Přepsat náhled importu', '2. Nový parser CSV', '', 'Konec.'].join('\n')
+
+test('Alt+L adds the selected list as a checklist; a press checks an item, Delete done removes the checked ones', async ($, on) => {
+  mock.store(on)
+  on('session.id', () => ({ value: 'test-session' }))
+  mock.clock(on)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text ?? '')
+    return { value: undefined }
+  })
+  const copiedTexts: string[] = []
+  on('ui.copy', (_, e) => {
+    copiedTexts.push(e.text)
+    return { value: { isCopied: true } }
+  })
+  on('ui.selection', () => ({ value: { text: '1. Přepsat náhled importu\n2. Nový parser CSV' } }))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: LIST_REPLY, toolUses: [] }] }))
+
+  const ui = await $.ui.mount({ ...MEMO_PANE, surface: 'terminal' })
+  await ui.press({ key: 'add-checklist' })
+  expect(toasts).toEqual(['Added as a checklist'])
+  // Line 0 is the heading, line 1 blank: the items are lines 2 and 3.
+  expect(await checklistRow(ui, 0, 2)).toBe('[ ] Přepsat náhled importu')
+  expect(await ui.find({ type: 'Text', text: '0/2 done' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'delete-done-0' })).toBeUndefined()
+
+  await ui.press({ key: 'check-0-2' })
+  expect(await checklistRow(ui, 0, 2)).toBe('[x] Přepsat náhled importu')
+  expect(await ui.find({ type: 'Text', text: '1/2 done' })).toBeDefined()
+  await ui.press({ key: 'copy-0' })
+  expect(copiedTexts).toEqual(['**Co bych udělal:**\n\n- [x] Přepsat náhled importu\n- [ ] Nový parser CSV'])
+
+  await ui.press({ key: 'delete-done-0' })
+  expect(await ui.find({ type: 'Button', key: 'check-0-2' })).toBeDefined()
+  expect(await checklistRow(ui, 0, 2)).toBe('[ ] Nový parser CSV')
+  expect(await ui.find({ type: 'Text', text: '0/1 done' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Alt+L over a selection with no list says so and adds nothing', async ($, on) => {
+  mock.store(on)
+  on('session.id', () => ({ value: 'test-session' }))
+  mock.clock(on)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text ?? '')
+    return { value: undefined }
+  })
+  on('ui.selection', () => ({ value: { text: 'Jen věta.' } }))
+  on('session.messages', () => ({ value: [] }))
+
+  const ui = await $.ui.mount({ ...MEMO_PANE, surface: 'terminal' })
+  await ui.press({ key: 'add-checklist' })
+  expect(toasts).toEqual(['No list in the selection: select the items, each starting with - or 1.'])
+  expect(await ui.find({ type: 'Text', text: /No notes yet/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Alt+L over part of a note in the pane makes the whole note a checklist', async ($, on) => {
+  mock.store(on)
+  on('session.id', () => ({ value: 'test-session' }))
+  mock.clock(on)
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text ?? '')
+    return { value: undefined }
+  })
+  let selectedText = 'druhá'
+  // A selection in a pane lies in no transcript row: no requestId.
+  on('ui.selection', () => ({ value: { text: selectedText } }))
+  on('session.messages', () => ({ value: [] }))
+
+  const ui = await $.ui.mount({ ...MEMO_PANE, surface: 'terminal' })
+  await ui.input({ key: 'new', text: 'Udělat:\n- **první** věc\n- druhá' })
+  await ui.input({ key: 'new', text: 'mléko\nchleba' })
+
+  await ui.press({ key: 'add-checklist' })
+  expect(toasts).toEqual(['The note is now a checklist'])
+  expect(await checklistRow(ui, 0, 2)).toBe('[ ] první věc')
+  expect(await checklistRow(ui, 0, 3)).toBe('[ ] druhá')
+  expect(await ui.find({ type: 'Button', key: 'check-1-0' })).toBeUndefined()
+
+  // A note with no list items gets an item per line; again, it is one already.
+  selectedText = 'chleba'
+  await ui.press({ key: 'add-checklist' })
+  expect(await checklistRow(ui, 1, 0)).toBe('[ ] mléko')
+  expect(await checklistRow(ui, 1, 1)).toBe('[ ] chleba')
+  await ui.press({ key: 'add-checklist' })
+  expect(toasts.at(-1)).toBe('The note is a checklist already.')
+  await ui.unmount()
 })
